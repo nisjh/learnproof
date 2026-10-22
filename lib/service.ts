@@ -1,0 +1,1190 @@
+import {
+  bank,
+  score,
+  publicQuestion,
+  brier,
+  mean,
+  estimate,
+  baselineAdjusted,
+  materials,
+  numberValue,
+  type Question,
+} from "./content";
+type Row = Record<string, any>;
+export class HttpError extends Error {
+  constructor(
+    public status: number,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+function fail(message: string, status = 400): never {
+  throw new HttpError(status, message);
+}
+const id = () => crypto.randomUUID();
+const now = () => Date.now();
+const token = () =>
+  Array.from(crypto.getRandomValues(new Uint8Array(24)), (x) =>
+    x.toString(16).padStart(2, "0"),
+  ).join("");
+const enc = new TextEncoder();
+export async function hash(v: string) {
+  return Array.from(
+    new Uint8Array(await crypto.subtle.digest("SHA-256", enc.encode(v))),
+    (x) => x.toString(16).padStart(2, "0"),
+  ).join("");
+}
+async function password(v: string, salt = token()) {
+  const key = await crypto.subtle.importKey(
+    "raw",
+    enc.encode(v),
+    "PBKDF2",
+    false,
+    ["deriveBits"],
+  );
+  const bits = await crypto.subtle.deriveBits(
+    {
+      name: "PBKDF2",
+      hash: "SHA-256",
+      iterations: 100000,
+      salt: enc.encode(salt),
+    },
+    key,
+    256,
+  );
+  return (
+    salt +
+    ":" +
+    Array.from(new Uint8Array(bits), (x) =>
+      x.toString(16).padStart(2, "0"),
+    ).join("")
+  );
+}
+const txt = (x: unknown, max = 100) =>
+  typeof x === "string" && x.trim().length > 0 && x.trim().length <= max
+    ? x.trim()
+    : fail("Please complete all required fields within the length limit.");
+const int = (x: unknown, min: number, max: number) =>
+  typeof x === "number" && Number.isInteger(x) && x >= min && x <= max
+    ? x
+    : fail(`Enter a whole number between ${min} and ${max}.`);
+const pct = (a: Row[]) =>
+  a.length ? (a.reduce((s, r) => s + r.correct, 0) / a.length) * 100 : 0;
+export class Service {
+  constructor(
+    public db: D1Database,
+    public config: { STAFF_INVITE?: string } = {},
+  ) {}
+  async one(sql: string, ...v: any[]): Promise<Row | null> {
+    return this.db
+      .prepare(sql)
+      .bind(...v)
+      .first();
+  }
+  async all(sql: string, ...v: any[]): Promise<Row[]> {
+    return (
+      await this.db
+        .prepare(sql)
+        .bind(...v)
+        .all()
+    ).results as Row[];
+  }
+  async run(sql: string, ...v: any[]) {
+    return this.db
+      .prepare(sql)
+      .bind(...v)
+      .run();
+  }
+  async limit(key: string, max: number) {
+    const bucket = Math.floor(now() / 900000);
+    await this.run(
+      "INSERT INTO limits(key,count,expires) VALUES(?,1,?) ON CONFLICT(key) DO UPDATE SET count=count+1",
+      `${key}:${bucket}`,
+      now() + 900000,
+    );
+    const r = await this.one(
+      "SELECT count FROM limits WHERE key=?",
+      `${key}:${bucket}`,
+    );
+    if (r!.count > max)
+      fail("Too many attempts. Please try again in 15 minutes.", 429);
+  }
+  async identity(req: Request) {
+    const raw = req.headers.get("cookie")?.match(/(?:^|;\s*)lp=([^;]+)/)?.[1];
+    if (!raw) return null;
+    return this.one(
+      "SELECT a.*,u.role,u.username,u.synthetic,u.id AS uid FROM auth a LEFT JOIN users u ON u.id=a.user_id WHERE a.token=? AND a.expires>?",
+      await hash(raw),
+      now(),
+    );
+  }
+  async staff(who: Row | null) {
+    if (!who?.user_id) fail("Please sign in as a staff member.", 401);
+    return who!;
+  }
+  async session(sid: string, who: Row | null, write = false) {
+    await this.staff(who);
+    const s = await this.one(
+      "SELECT s.*,c.name AS class_name FROM sessions s JOIN classes c ON c.id=s.class_id WHERE s.id=?",
+      sid,
+    );
+    if (!s) fail("Session not found.", 404);
+    if (
+      s!.owner !== who!.user_id &&
+      (write ||
+        !(await this.one(
+          "SELECT * FROM grants WHERE session_id=? AND user_id=?",
+          sid,
+          who!.user_id,
+        )))
+    )
+      fail("You do not have access to this class.", 403);
+    return s!;
+  }
+  async student(who: Row | null) {
+    if (!who?.participant_id) fail("Join a learning session first.", 401);
+    const p = await this.one(
+      "SELECT * FROM participants WHERE id=?",
+      who!.participant_id,
+    );
+    if (!p) fail("Participant not found.", 401);
+    const s = await this.one(
+      "SELECT * FROM sessions WHERE id=?",
+      p!.session_id,
+    );
+    return { p: p!, s: s! };
+  }
+  async cookie(userId: string | null, participantId: string | null) {
+    const raw = token();
+    await this.run(
+      "INSERT INTO auth(token,user_id,participant_id,expires) VALUES(?,?,?,?)",
+      await hash(raw),
+      userId,
+      participantId,
+      now() + 86400000,
+    );
+    return raw;
+  }
+  async createSession(who: Row, d: Row) {
+    if (who.role !== "teacher") fail("Only teachers can create sessions.", 403);
+    const synthetic = who.synthetic ? 1 : d.synthetic === true ? 1 : 0;
+    if (!synthetic && d.schoolApproved !== true)
+      fail(
+        "School authorization and consent/assent must be confirmed before a real pilot.",
+      );
+    let cid = d.classId;
+    if (cid) {
+      if (
+        !(await this.one(
+          "SELECT id FROM classes WHERE id=? AND owner=?",
+          cid,
+          who.user_id,
+        ))
+      )
+        fail("Class access denied.", 403);
+    } else {
+      cid = id();
+      await this.run(
+        "INSERT INTO classes(id,owner,name) VALUES(?,?,?)",
+        cid,
+        who.user_id,
+        txt(d.className),
+      );
+    }
+    const sid = id(),
+      code = token().slice(0, 10).toUpperCase();
+    await this.run(
+      "INSERT INTO sessions(id,owner,class_id,name,code,code_expires,mode,synthetic,school_approved,questions,delay_days,short_form,review_minutes,created) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+      sid,
+      who.user_id,
+      cid,
+      txt(d.name),
+      code,
+      now() + 30 * 86400000,
+      d.mode === "supervised" ? "supervised" : "unsupervised",
+      synthetic,
+      synthetic ? 0 : 1,
+      JSON.stringify(bank),
+      int(d.delayDays ?? 7, 1, 30),
+      d.shortForm === false ? 0 : 1,
+      int(d.reviewMinutes ?? 5, 1, 30),
+      now(),
+    );
+    return sid;
+  }
+  async roster(s: Row, count: number, allocation: string) {
+    const existing = await this.one(
+      "SELECT COUNT(*) AS n FROM participants WHERE session_id=?",
+      s.id,
+    );
+    if (existing!.n + count > 150)
+      fail("Pilot sessions are limited to 150 participants.");
+    const out = [];
+    const groups: string[] = Array.from({ length: count }, (_, i) =>
+      i % 2 ? "B" : "A",
+    );
+    if (allocation === "random") {
+      for (let i = groups.length - 1; i > 0; i--) {
+        const j = crypto.getRandomValues(new Uint32Array(1))[0] % (i + 1);
+        [groups[i], groups[j]] = [groups[j], groups[i]];
+      }
+    }
+    for (let i = 0; i < count; i++) {
+      const pid = id(),
+        pin = token().slice(0, 12).toUpperCase(),
+        code = `P${String(existing!.n + i + 1).padStart(3, "0")}`;
+      const group = allocation === "all-b" ? "B" : groups[i];
+      await this.run(
+        "INSERT INTO participants(id,session_id,code,pin_hash,study_group,created) VALUES(?,?,?,?,?,?)",
+        pid,
+        s.id,
+        code,
+        await hash(pin),
+        group,
+        now(),
+      );
+      out.push({ id: pid, code, pin, group });
+    }
+    return out;
+  }
+  questions(s: Row, stage: string): Question[] {
+    return (JSON.parse(s.questions) as Question[])
+      .filter((q) => q.stage === stage)
+      .slice(0, s.short_form && stage !== "practice" ? 5 : 10);
+  }
+  async practicePlan(p: Row, s: Row) {
+    const rows = await this.all(
+      "SELECT r.* FROM responses r JOIN attempts a ON a.id=r.attempt_id WHERE a.participant_id=? AND a.stage=? AND r.correct=0",
+      p.id,
+      "immediate",
+    );
+    const concepts = [...new Set(rows.map((r) => r.misconception))];
+    const qs = (JSON.parse(s.questions) as Question[]).filter(
+      (q) => q.stage === "practice",
+    );
+    const chosen = concepts.length
+      ? qs.filter((q) => concepts.includes(q.concept)).slice(0, 5)
+      : qs.slice(0, 3);
+    return chosen;
+  }
+  async act(req: Request, d: Row, who: Row | null): Promise<Row> {
+    const action = txt(d.action, 40);
+    if (["login", "register", "join", "demo"].includes(action))
+      await this.limit(
+        `auth:${req.headers.get("cf-connecting-ip") ?? "local"}`,
+        500,
+      );
+    if (action === "logout") {
+      const raw = req.headers.get("cookie")?.match(/(?:^|;\s*)lp=([^;]+)/)?.[1];
+      if (raw)
+        await this.run("DELETE FROM auth WHERE token=?", await hash(raw));
+      const backup = req.headers.get("cookie")?.match(/(?:^|;\s*)lp_demo_staff=([^;]+)/)?.[1];
+      if (backup) await this.run("DELETE FROM auth WHERE token=?", await hash(backup));
+      return { logout: true };
+    }
+    if (action === "register") {
+      if (!this.config.STAFF_INVITE || d.invite !== this.config.STAFF_INVITE)
+        fail("A valid school staff invitation is required.", 403);
+      const username = txt(d.username, 40).toLowerCase();
+      if (!/^[a-z0-9_-]{3,40}$/.test(username))
+        fail("Use 3–40 letters, numbers, underscores or hyphens.");
+      const pass = txt(d.password, 200);
+      if (pass.length < 12) fail("Use a password of at least 12 characters.");
+      if (await this.one("SELECT id FROM users WHERE username=?", username))
+        fail("That username is already in use.");
+      const uid = id();
+      await this.run(
+        "INSERT INTO users(id,username,password,role,synthetic) VALUES(?,?,?,?,0)",
+        uid,
+        username,
+        await password(pass),
+        d.role === "researcher" ? "researcher" : "teacher",
+      );
+      return { cookie: await this.cookie(uid, null) };
+    }
+    if (action === "login") {
+      const username = txt(d.username, 40).toLowerCase();
+      await this.limit(`user:${username}`, 10);
+      const u = await this.one(
+        "SELECT * FROM users WHERE username=? AND synthetic=0",
+        username,
+      );
+      const actual = await password(
+        txt(d.password, 200),
+        u?.password.split(":")[0] ?? "dummy-salt",
+      );
+      if (!u || u.password !== actual)
+        fail("Username or password is incorrect.", 401);
+      return { cookie: await this.cookie(u.id, null) };
+    }
+    if (action === "demo") {
+      return this.demo();
+    }
+    if (action === "demo-return" || action === "demo-student") {
+      const raw = req.headers
+        .get("cookie")
+        ?.match(/(?:^|;\s*)lp_demo_staff=([^;]+)/)?.[1];
+      const owner = raw
+        ? await this.one(
+            "SELECT u.* FROM auth a JOIN users u ON u.id=a.user_id WHERE a.token=? AND a.expires>? AND u.synthetic=1",
+            await hash(raw),
+            now(),
+          )
+        : null;
+      if (!owner) fail("Your synthetic teacher session has expired.", 403);
+      if (action === "demo-return")
+        return { cookie: await this.cookie(owner!.id, null) };
+      const p = await this.one(
+        "SELECT p.id FROM participants p JOIN sessions s ON s.id=p.session_id WHERE p.id=? AND s.owner=? AND s.synthetic=1",
+        d.participantId,
+        owner!.id,
+      );
+      if (!p) fail("Synthetic participant not found.", 403);
+      return { cookie: await this.cookie(null, p!.id) };
+    }
+    if (action === "join") {
+      const s = await this.one(
+        "SELECT * FROM sessions WHERE code=? AND code_expires>?",
+        txt(d.code, 20).toUpperCase(),
+        now(),
+      );
+      if (!s) fail("The session code is invalid or expired.");
+      const p = await this.one(
+        "SELECT * FROM participants WHERE session_id=? AND code=? AND pin_hash=?",
+        s.id,
+        txt(d.participant, 20).toUpperCase(),
+        await hash(txt(d.pin, 30).toUpperCase()),
+      );
+      if (!p) fail("Participant ID or private access key is incorrect.", 401);
+      if (!s.synthetic && !s.school_approved)
+        fail("This pilot has not been authorized.", 403);
+      return { cookie: await this.cookie(null, p.id) };
+    }
+    if (action === "create") {
+      await this.staff(who);
+      return { id: await this.createSession(who!, d) };
+    }
+    if (
+      [
+        "approve",
+        "edit-question",
+        "roster",
+        "window",
+        "allocate",
+        "grant",
+        "evaluation",
+        "delete",
+        "rotate",
+        "demo-due",
+        "dropout",
+      ].includes(action)
+    ) {
+      const s = await this.session(
+        txt(d.sessionId),
+        who,
+        action !== "allocate",
+      );
+      if (action === "dropout") {
+        if (typeof d.dropout !== "boolean") fail("Invalid dropout status.");
+        await this.run(
+          "UPDATE participants SET dropout=? WHERE id=? AND session_id=?",
+          d.dropout ? 1 : 0,
+          d.participantId,
+          s.id,
+        );
+        return {};
+      }
+      if (action === "approve") {
+        await this.run("UPDATE sessions SET approved=1 WHERE id=?", s.id);
+        return {};
+      }
+      if (action === "edit-question") {
+        if (
+          await this.one(
+            "SELECT a.id FROM attempts a JOIN participants p ON p.id=a.participant_id WHERE p.session_id=? LIMIT 1",
+            s.id,
+          )
+        )
+          fail(
+            "Question sets are locked once an assessment starts. Create a new session to revise them.",
+          );
+        const qs = JSON.parse(s.questions) as Question[],
+          index = qs.findIndex((q) => q.id === d.questionId);
+        if (index < 0) fail("Question not found.");
+        const q = qs[index],
+          answer = txt(d.answer, 100);
+        if (q.kind === "number" && numberValue(answer) === null)
+          fail("The answer must be a number or fraction.");
+        if (q.kind === "choice" && !["A", "B", "C", "D"].includes(answer))
+          fail("Choice answer must be A, B, C or D.");
+        if (
+          q.kind === "roots" &&
+          (!answer.split(",").every((x) => numberValue(x) !== null) ||
+            answer.split(",").length !== 2)
+        )
+          fail("Enter two numeric roots separated by a comma.");
+        qs[index] = {
+          ...q,
+          prompt: txt(d.prompt, 1000),
+          answer,
+          explanation: txt(d.explanation, 2000),
+          objective: txt(d.objective, 200),
+          difficulty: int(d.difficulty, 1, 3),
+          patterns: {},
+        };
+        await this.run(
+          "UPDATE sessions SET questions=?,approved=0 WHERE id=?",
+          JSON.stringify(qs),
+          s.id,
+        );
+        return {};
+      }
+      if (action === "roster") {
+        const allocation = ["random", "balanced", "all-b"].includes(
+          d.allocation,
+        )
+          ? d.allocation
+          : "balanced";
+        if (
+          allocation === "random" &&
+          !s.synthetic &&
+          d.randomApproved !== true
+        )
+          fail("Random allocation requires study approval.");
+        return {
+          roster: await this.roster(s, int(d.count, 1, 50), allocation),
+        };
+      }
+      if (action === "allocate") {
+        const p = await this.one(
+          "SELECT * FROM participants WHERE id=? AND session_id=?",
+          d.participantId,
+          s.id,
+        );
+        if (!p) fail("Participant not found.", 404);
+        if (
+          await this.one(
+            "SELECT id FROM attempts WHERE participant_id=?",
+            p!.id,
+          )
+        )
+          fail("Allocation is locked after the first assessment starts.");
+        if (!["A", "B"].includes(d.group)) fail("Choose group A or B.");
+        await this.run(
+          "UPDATE participants SET study_group=? WHERE id=?",
+          d.group,
+          p!.id,
+        );
+        return {};
+      }
+      if (action === "window") {
+        if (d.stage === "closed") {
+          const released = JSON.parse(s.release);
+          if (s.stage !== "closed" && !released.includes(s.stage))
+            released.push(s.stage);
+          await this.run(
+            "UPDATE sessions SET stage=?,window_ends=0,release=? WHERE id=?",
+            "closed",
+            JSON.stringify(released),
+            s.id,
+          );
+          return {};
+        }
+        if (!["baseline", "immediate", "delayed"].includes(d.stage))
+          fail("Invalid assessment stage.");
+        if (!s.approved) fail("Review and approve the questions first.");
+        if (JSON.parse(s.release).includes(d.stage))
+          fail(
+            "This form has already been released. Start a new session to reassess.",
+          );
+        if (s.stage !== "closed")
+          fail("Close the current window before opening another.");
+        await this.run(
+          "UPDATE sessions SET stage=?,window_ends=? WHERE id=?",
+          d.stage,
+          now() + int(d.minutes ?? 20, 1, 120) * 60000,
+          s.id,
+        );
+        return {};
+      }
+      if (action === "rotate") {
+        const code = token().slice(0, 10).toUpperCase();
+        await this.run(
+          "UPDATE sessions SET code=?,code_expires=? WHERE id=?",
+          code,
+          now() + 30 * 86400000,
+          s.id,
+        );
+        return { code };
+      }
+      if (action === "grant") {
+        const u = await this.one(
+          "SELECT * FROM users WHERE username=? AND role=? AND synthetic=0",
+          txt(d.username, 40).toLowerCase(),
+          "researcher",
+        );
+        if (!u) fail("An authorized researcher account is required.");
+        await this.run(
+          "INSERT OR IGNORE INTO grants(session_id,user_id) VALUES(?,?)",
+          s.id,
+          u.id,
+        );
+        return {};
+      }
+      if (action === "evaluation") {
+        await this.run(
+          "UPDATE sessions SET setup_minutes=?,interpret_minutes=?,teacher_rating=?,teacher_feedback=? WHERE id=?",
+          int(d.setupMinutes, 0, 600),
+          int(d.interpretMinutes, 0, 600),
+          int(d.rating, 1, 5),
+          typeof d.feedback === "string" ? d.feedback.slice(0, 2000) : "",
+          s.id,
+        );
+        return {};
+      }
+      if (action === "demo-due") {
+        if (!s.synthetic)
+          fail("Time overrides are only available in synthetic sessions.", 403);
+        await this.run(
+          "UPDATE attempts SET retention_due=? WHERE stage=? AND participant_id IN (SELECT id FROM participants WHERE session_id=?)",
+          now() - 1,
+          "immediate",
+          s.id,
+        );
+        return {};
+      }
+      if (action === "delete") {
+        if (d.confirm !== s.name)
+          fail("Type the session name to confirm deletion.");
+        await this.db.batch([
+          this.db
+            .prepare(
+              "DELETE FROM responses WHERE attempt_id IN (SELECT a.id FROM attempts a JOIN participants p ON p.id=a.participant_id WHERE p.session_id=?)",
+            )
+            .bind(s.id),
+          ...["auth", "practice", "feedback", "attempts"].map((t) =>
+            this.db
+              .prepare(
+                `DELETE FROM ${t} WHERE participant_id IN (SELECT id FROM participants WHERE session_id=?)`,
+              )
+              .bind(s.id),
+          ),
+          this.db
+            .prepare("DELETE FROM participants WHERE session_id=?")
+            .bind(s.id),
+          this.db.prepare("DELETE FROM grants WHERE session_id=?").bind(s.id),
+          this.db.prepare("DELETE FROM sessions WHERE id=?").bind(s.id),
+        ]);
+        return {};
+      }
+    }
+    const { p, s } = await this.student(who);
+    if (action === "start") {
+      const stage = d.stage;
+      if (!["baseline", "immediate", "delayed"].includes(stage))
+        fail("Invalid assessment stage.");
+      if (s.stage !== stage || s.window_ends < now())
+        fail("Your teacher has not opened this assessment window.");
+      if (!s.approved) fail("Questions are awaiting teacher approval.");
+      const old = await this.one(
+        "SELECT * FROM attempts WHERE participant_id=? AND stage=?",
+        p.id,
+        stage,
+      );
+      if (old?.submitted) fail("You have already submitted this assessment.");
+      if (stage !== "baseline") {
+        const previous = await this.one(
+          "SELECT * FROM attempts WHERE participant_id=? AND stage=? AND submitted IS NOT NULL",
+          p.id,
+          stage === "immediate" ? "baseline" : "immediate",
+        );
+        if (!previous) fail("Complete the previous assessment first.");
+        if (stage === "immediate" && !p.learning_started)
+          fail("Open the guided learning material first.");
+        if (stage === "delayed" && previous.retention_due > now())
+          fail("Your retention check is not due yet.");
+      }
+      const qs = this.questions(s, stage);
+      if (!old)
+        await this.run(
+          "INSERT INTO attempts(id,participant_id,stage,started,mode,question_ids) VALUES(?,?,?,?,?,?)",
+          id(),
+          p.id,
+          stage,
+          now(),
+          s.mode,
+          JSON.stringify(qs.map((q) => q.id)),
+        );
+      return {
+        questions: qs.map(publicQuestion),
+        stage,
+        windowEnds: s.window_ends,
+      };
+    }
+    if (action === "submit") {
+      const a = await this.one(
+        "SELECT * FROM attempts WHERE participant_id=? AND stage=?",
+        p.id,
+        d.stage,
+      );
+      if (!a || a.submitted)
+        fail("Assessment not started or already submitted.");
+      if (s.stage !== d.stage || now() > s.window_ends)
+        fail(
+          "This assessment window is closed. Your answers were not submitted.",
+        );
+      const qs = this.questions(s, d.stage);
+      if (!Array.isArray(d.answers) || d.answers.length !== qs.length)
+        fail("Answer every question and rate your confidence.");
+      const rows = qs.map((q) => {
+        const r = d.answers.find((x: Row) => x.id === q.id);
+        if (!r) fail("A question is missing.");
+        return {
+          q,
+          answer: txt(r.answer, 200),
+          confidence: int(r.confidence, 0, 100),
+          timeMs: int(r.timeMs ?? 0, 0, 7200000),
+          ...score(q, txt(r.answer, 200)),
+        };
+      });
+      // A conditional claim and conditional inserts in one D1 transaction make submissions idempotent.
+      const stamp = now();
+      const claim = token();
+      await this.db.batch([
+        this.db
+          .prepare(
+            "UPDATE attempts SET submitted=?,score=?,retention_due=? WHERE id=? AND submitted IS NULL",
+          )
+          .bind(
+            stamp,
+            pct(rows),
+            d.stage === "immediate" ? stamp + s.delay_days * 86400000 : null,
+            a.id,
+          ),
+        ...rows.map((r) =>
+          this.db
+            .prepare(
+              "INSERT INTO responses(id,attempt_id,question_id,concept,answer,correct,confidence,time_ms,misconception,classification) SELECT ?,?,?,?,?,?,?,?,?,? WHERE NOT EXISTS (SELECT 1 FROM responses WHERE attempt_id=? AND question_id=?)",
+            )
+            .bind(
+              `${claim}-${r.q.id}`,
+              a.id,
+              r.q.id,
+              r.q.concept,
+              r.answer,
+              r.correct,
+              r.confidence,
+              r.timeMs,
+              r.misconception,
+              r.classification,
+              a.id,
+              r.q.id,
+            ),
+        ),
+      ]);
+      return { submitted: true };
+    }
+    if (action === "learning") {
+      const a = await this.one(
+        "SELECT * FROM attempts WHERE participant_id=? AND stage=? AND submitted IS NOT NULL",
+        p.id,
+        "baseline",
+      );
+      if (!a) fail("Complete baseline first.");
+      await this.run(
+        "UPDATE participants SET learning_started=COALESCE(learning_started,?) WHERE id=?",
+        now(),
+        p.id,
+      );
+      return { materials };
+    }
+    if (action === "practice") {
+      if (!p.review_started) fail("Start the review timer first.");
+      if (!JSON.parse(s.release).includes("immediate"))
+        fail("Practice opens after the verification window is closed.");
+      if (p.study_group !== "B")
+        fail("Your study condition uses general review.");
+      const qs = await this.practicePlan(p, s);
+      const q = qs.find((q) => q.id === d.questionId);
+      if (!q) fail("This question is not in your practice plan.");
+      const answer = txt(d.answer, 200),
+        confidence = int(d.confidence, 0, 100),
+        result = score(q, answer);
+      const old = await this.one(
+        "SELECT * FROM practice WHERE participant_id=? AND question_id=?",
+        p.id,
+        q.id,
+      );
+      if (!old)
+        await this.run(
+          "INSERT OR IGNORE INTO practice(id,participant_id,question_id,answer,correct,confidence,created) VALUES(?,?,?,?,?,?,?)",
+          id(),
+          p.id,
+          q.id,
+          answer,
+          result.correct,
+          confidence,
+          now(),
+        );
+      return {
+        correct: old?.correct ?? result.correct,
+        answer: q.answer,
+        explanation: q.explanation,
+      };
+    }
+    if (action === "review-start") {
+      if (
+        !JSON.parse(s.release).includes("immediate") ||
+        !(await this.one(
+          "SELECT id FROM attempts WHERE participant_id=? AND stage=? AND submitted IS NOT NULL",
+          p.id,
+          "immediate",
+        ))
+      )
+        fail(
+          "Complete verification and wait for the teacher to close the window.",
+        );
+      await this.run(
+        "UPDATE participants SET review_started=COALESCE(review_started,?) WHERE id=? AND review_completed IS NULL",
+        now(),
+        p.id,
+      );
+      return {};
+    }
+    if (action === "review-complete") {
+      if (!JSON.parse(s.release).includes("immediate"))
+        fail("Wait for your teacher to close verification.");
+      if (
+        !p.review_started ||
+        now() - p.review_started < s.review_minutes * 60000
+      )
+        fail(
+          `Use the full ${s.review_minutes}-minute review period before completing.`,
+        );
+      if (p.study_group === "B") {
+        const plan = await this.practicePlan(p, s);
+        const done = await this.all(
+          "SELECT question_id FROM practice WHERE participant_id=?",
+          p.id,
+        );
+        if (!plan.every((q) => done.some((x) => x.question_id === q.id)))
+          fail(
+            "Retrieve an answer to every recommended practice question first.",
+          );
+      }
+      await this.run(
+        "UPDATE participants SET review_completed=? WHERE id=?",
+        now(),
+        p.id,
+      );
+      return {};
+    }
+    if (action === "feedback") {
+      await this.run(
+        "INSERT INTO feedback(participant_id,rating,text,created) VALUES(?,?,?,?) ON CONFLICT(participant_id) DO UPDATE SET rating=excluded.rating,text=excluded.text,created=excluded.created",
+        p.id,
+        int(d.rating, 1, 5),
+        typeof d.text === "string" ? d.text.slice(0, 1000) : "",
+        now(),
+      );
+      return {};
+    }
+    fail("Unknown action.", 404);
+  }
+  async state(who: Row | null, sid?: string): Promise<Row> {
+    if (!who)
+      return { user: null, registrationEnabled: !!this.config.STAFF_INVITE };
+    if (who.participant_id) {
+      const { p, s } = await this.student(who),
+        as = await this.all(
+          "SELECT * FROM attempts WHERE participant_id=?",
+          p.id,
+        ),
+        released = JSON.parse(s.release);
+      const reports = [];
+      for (const a of as) {
+        if (!a.submitted) continue;
+        if (!released.includes(a.stage)) {
+          reports.push({ stage: a.stage, submitted: true, withheld: true });
+          continue;
+        }
+        const rows = await this.all(
+          "SELECT * FROM responses WHERE attempt_id=?",
+          a.id,
+        );
+        const qs = JSON.parse(s.questions) as Question[];
+        reports.push({
+          stage: a.stage,
+          score: a.score,
+          brier: brier(rows as any),
+          mode: a.mode,
+          rows: rows.map((r) => ({
+            ...r,
+            explanation: qs.find((q) => q.id === r.question_id)?.explanation,
+            correctAnswer: qs.find((q) => q.id === r.question_id)?.answer,
+          })),
+        });
+      }
+      const plan =
+        released.includes("immediate") &&
+        as.some((a) => a.stage === "immediate" && a.submitted) &&
+        p.study_group === "B"
+          ? await this.practicePlan(p, s)
+          : [];
+      const done = await this.all(
+        "SELECT question_id,correct FROM practice WHERE participant_id=?",
+        p.id,
+      );
+      return {
+        user: { role: "student", name: p.code, synthetic: s.synthetic },
+        participant: {
+          code: p.code,
+          group: p.study_group,
+          reviewStarted: p.review_started,
+          reviewCompleted: p.review_completed,
+        },
+        session: {
+          id: s.id,
+          name: s.name,
+          mode: s.mode,
+          stage: s.stage,
+          windowEnds: s.window_ends,
+          synthetic: s.synthetic,
+          delayDays: s.delay_days,
+          reviewMinutes: s.review_minutes,
+          approved: s.approved,
+          release: released,
+        },
+        attempts: as.map((a) => ({
+          stage: a.stage,
+          submitted: !!a.submitted,
+          retentionDue: a.retention_due,
+        })),
+        reports,
+        practice: plan.map((q) => ({
+          ...publicQuestion(q),
+          done: done.find((x) => x.question_id === q.id),
+        })),
+        materials: as.some((a) => a.stage === "baseline" && a.submitted)
+          ? materials
+          : null,
+      };
+    }
+    const sessions = await this.all(
+      "SELECT DISTINCT s.id,s.name,s.class_id,c.name AS class_name,s.synthetic,s.stage,s.mode,s.created,s.owner,(SELECT COUNT(*) FROM participants p WHERE p.session_id=s.id) AS participants FROM sessions s JOIN classes c ON c.id=s.class_id LEFT JOIN grants g ON g.session_id=s.id WHERE s.owner=? OR g.user_id=? ORDER BY s.created DESC",
+      who.user_id,
+      who.user_id,
+    );
+    const base = {
+      user: { role: who.role, name: who.username, synthetic: who.synthetic },
+      sessions,
+      classes: await this.all(
+        "SELECT * FROM classes WHERE owner=?",
+        who.user_id,
+      ),
+    };
+    if (!sid) return base;
+    const s = await this.session(sid, who);
+    const ps = await this.all(
+      "SELECT p.id,p.code,p.study_group,p.review_completed,p.dropout,f.rating FROM participants p LEFT JOIN feedback f ON f.participant_id=p.id WHERE p.session_id=? ORDER BY p.code",
+      sid,
+    );
+    const as = await this.all(
+      "SELECT a.*,p.code,p.study_group FROM attempts a JOIN participants p ON p.id=a.participant_id WHERE p.session_id=?",
+      sid,
+    );
+    const rows = await this.all(
+      "SELECT r.*,a.stage,p.study_group,p.code FROM responses r JOIN attempts a ON a.id=r.attempt_id JOIN participants p ON p.id=a.participant_id WHERE p.session_id=?",
+      sid,
+    );
+    const groups = ["A", "B"].map((group) => {
+      const members = ps.filter((p) => p.study_group === group);
+      const outcomes = members.map((p) => {
+        const a = as.filter((a) => a.participant_id === p.id && a.submitted);
+        return {
+          baseline: a.find((a) => a.stage === "baseline")?.score,
+          immediate: a.find((a) => a.stage === "immediate")?.score,
+          delayed: a.find((a) => a.stage === "delayed")?.score,
+        };
+      });
+      const paired = outcomes.filter(
+        (o) => o.baseline !== undefined && o.delayed !== undefined,
+      );
+      return {
+        group,
+        n: members.length,
+        baseline: estimate(
+          outcomes.flatMap((o) =>
+            o.baseline === undefined ? [] : [o.baseline],
+          ),
+        ),
+        immediate: estimate(
+          outcomes.flatMap((o) =>
+            o.immediate === undefined ? [] : [o.immediate],
+          ),
+        ),
+        delayed: estimate(
+          outcomes.flatMap((o) => (o.delayed === undefined ? [] : [o.delayed])),
+        ),
+        gain: estimate(paired.map((o) => o.delayed - o.baseline)),
+        brier: brier(rows.filter((r) => r.study_group === group) as any),
+      };
+    });
+    const misconceptions: Record<string, number> = {};
+    for (const r of rows.filter((r) => !r.correct))
+      misconceptions[r.misconception] =
+        (misconceptions[r.misconception] ?? 0) + 1;
+    const completed = ps.filter((p) =>
+      ["baseline", "immediate", "delayed"].every((stage) =>
+        as.some(
+          (a) => a.participant_id === p.id && a.stage === stage && a.submitted,
+        ),
+      ),
+    ).length;
+    const selected = {
+      ...s,
+      questions: s.owner === who.user_id ? JSON.parse(s.questions) : undefined,
+      release: JSON.parse(s.release),
+    };
+    return {
+      ...base,
+      selected,
+      participants: ps.map((p) => ({
+        ...p,
+        attempts: as
+          .filter((a) => a.participant_id === p.id)
+          .map((a) => ({
+            stage: a.stage,
+            score: a.score,
+            submitted: a.submitted,
+            retentionDue: a.retention_due,
+            mode: a.mode,
+          })),
+        responses: rows.filter((r) => r.code === p.code),
+      })),
+      metrics: {
+        adjusted: baselineAdjusted(
+          ps.flatMap((p) => {
+            const a = as.filter(
+                (a) => a.participant_id === p.id && a.submitted,
+              ),
+              b = a.find((a) => a.stage === "baseline"),
+              d = a.find((a) => a.stage === "delayed");
+            return b && d
+              ? [{ baseline: b.score, delayed: d.score, group: p.study_group }]
+              : [];
+          }),
+        ),
+        groups,
+        misconceptions,
+        completed,
+        active: ps.filter((p) => as.some((a) => a.participant_id === p.id))
+          .length,
+        brier: brier(rows as any),
+        satisfaction: mean(
+          ps.filter((p) => p.rating !== null).map((p) => p.rating),
+        ),
+        satisfactionN: ps.filter((p) => p.rating !== null).length,
+        reviewCompleted: ps.filter((p) => p.review_completed).length,
+        stages: ["baseline", "immediate", "delayed"].map((stage) => ({
+          stage,
+          n: as.filter((a) => a.stage === stage && a.submitted).length,
+          score: mean(
+            as
+              .filter((a) => a.stage === stage && a.submitted)
+              .map((a) => a.score),
+          ),
+        })),
+      },
+    };
+  }
+  async export(who: Row | null, sid: string) {
+    const s = await this.session(sid, who);
+    const ps = await this.all(
+      "SELECT p.*,f.rating,f.text AS survey_text FROM participants p LEFT JOIN feedback f ON f.participant_id=p.id WHERE p.session_id=?",
+      sid,
+    );
+    const out: Row[] = [];
+    for (const p of ps) {
+      const as = await this.all(
+        "SELECT * FROM attempts WHERE participant_id=?",
+        p.id,
+      );
+      const prs = await this.all(
+        "SELECT * FROM practice WHERE participant_id=?",
+        p.id,
+      );
+      for (const stage of ["baseline", "immediate", "delayed"]) {
+        const a = as.find((a) => a.stage === stage);
+        let rs = a
+          ? await this.all("SELECT * FROM responses WHERE attempt_id=?", a.id)
+          : [];
+        if (!rs.length) rs = [{}];
+        for (const r of rs)
+          out.push({
+            data_type: s.synthetic ? "synthetic" : "pilot",
+            session_id: s.id,
+            session_name: s.name,
+            class_name: (s as Row).class_name,
+            participant_code: p.code,
+            study_group: p.study_group,
+            stage,
+            mode: a?.mode ?? s.mode,
+            question_id: r.question_id ?? "",
+            concept: r.concept ?? "",
+            answer: r.answer ?? "",
+            correct: r.correct ?? "",
+            confidence: r.confidence ?? "",
+            brier:
+              r.correct === undefined
+                ? ""
+                : (r.confidence / 100 - r.correct) ** 2,
+            time_ms_client: r.time_ms ?? "",
+            assessment_elapsed_ms: a?.submitted ? a.submitted - a.started : "",
+            misconception: r.misconception ?? "",
+            classification: r.classification ?? "",
+            score: a?.score ?? "",
+            baseline: as.find((a) => a.stage === "baseline")?.score ?? "",
+            immediate: as.find((a) => a.stage === "immediate")?.score ?? "",
+            delayed: as.find((a) => a.stage === "delayed")?.score ?? "",
+            submitted_at: a?.submitted
+              ? new Date(a.submitted).toISOString()
+              : "",
+            retention_due: as.find((a) => a.stage === "immediate")
+              ?.retention_due
+              ? new Date(
+                  as.find((a) => a.stage === "immediate")!.retention_due,
+                ).toISOString()
+              : "",
+            missing_assessment: a?.submitted ? 0 : 1,
+            dropout: p.dropout,
+            intervention_type:
+              p.study_group === "B" ? "targeted retrieval" : "general review",
+            intervention_completed: p.review_completed ? 1 : 0,
+            practice_count: prs.length,
+            student_rating: p.rating ?? "",
+            student_feedback: p.survey_text ?? "",
+            teacher_setup_minutes: s.setup_minutes ?? "",
+            teacher_interpret_minutes: s.interpret_minutes ?? "",
+            teacher_rating: s.teacher_rating ?? "",
+            teacher_feedback: s.teacher_feedback ?? "",
+          });
+      }
+    }
+    const keys = out.length
+      ? Object.keys(out[0])
+      : ["data_type", "participant_code", "stage", "missing_assessment"];
+    const cell = (v: any) => {
+      let t = String(v ?? "");
+      if (/^[=+\-@\t\r]/.test(t) && typeof v !== "number") t = "'" + t;
+      return '"' + t.replaceAll('"', '""') + '"';
+    };
+    return (
+      "\uFEFF" +
+      [
+        keys.join(","),
+        ...out.map((r) => keys.map((k) => cell(r[k])).join(",")),
+      ].join("\r\n")
+    );
+  }
+  async demo() {
+    const uid = id();
+    await this.run(
+      "INSERT INTO users(id,username,password,role,synthetic) VALUES(?,?,?,?,1)",
+      uid,
+      `demo-${uid.slice(0, 8)}`,
+      "disabled",
+      "teacher",
+    );
+    const who = { user_id: uid, role: "teacher", synthetic: 1 };
+    const sid = await this.createSession(who, {
+      className: "Mathematics · Grade 10",
+      name: "Quadratics: from answers to understanding",
+      mode: "supervised",
+      delayDays: 7,
+      reviewMinutes: 1,
+    });
+    const s = (await this.one("SELECT * FROM sessions WHERE id=?", sid))!;
+    const roster = await this.roster(s, 12, "balanced");
+    await this.run(
+      "UPDATE sessions SET approved=1,release=? WHERE id=?",
+      JSON.stringify(["baseline", "immediate", "delayed"]),
+      sid,
+    );
+    for (let i = 0; i < roster.length; i++) {
+      const p = roster[i];
+      for (const [j, stage] of ["baseline", "immediate", "delayed"].entries()) {
+        if (i === 11 && j === 2) continue;
+        const qs = this.questions(s, stage),
+          aid = id(),
+          n = Math.min(
+            5,
+            2 + ((i + j) % 3) + (p.group === "B" && j > 0 ? 1 : 0),
+          ),
+          stamp = now() - (8 - j * 4) * 86400000;
+        await this.run(
+          "INSERT INTO attempts(id,participant_id,stage,started,submitted,score,mode,question_ids,retention_due) VALUES(?,?,?,?,?,?,?,?,?)",
+          aid,
+          p.id,
+          stage,
+          stamp - 180000,
+          stamp,
+          (n / 5) * 100,
+          "supervised",
+          JSON.stringify(qs.map((q) => q.id)),
+          stage === "immediate" ? now() - 1000 : null,
+        );
+        for (let k = 0; k < qs.length; k++) {
+          const q = qs[k],
+            correct = k < n;
+          await this.run(
+            "INSERT INTO responses(id,attempt_id,question_id,concept,answer,correct,confidence,time_ms,misconception,classification) VALUES(?,?,?,?,?,?,?,?,?,?)",
+            id(),
+            aid,
+            q.id,
+            q.concept,
+            correct ? q.answer : "0",
+            correct ? 1 : 0,
+            correct ? 70 + (i % 3) * 10 : 80,
+            30000,
+            correct ? null : q.concept,
+            correct ? "none" : "concept-needs-review",
+          );
+        }
+      }
+      if (i < 9)
+        await this.run(
+          "UPDATE participants SET review_completed=? WHERE id=?",
+          now(),
+          p.id,
+        );
+    }
+    const live = await this.createSession(who, {
+      classId: s.class_id,
+      name: "Try the student journey",
+      mode: "unsupervised",
+      delayDays: 7,
+      reviewMinutes: 1,
+    });
+    const ls = (await this.one("SELECT * FROM sessions WHERE id=?", live))!;
+    const starter = await this.roster(ls, 1, "all-b");
+    await this.run(
+      "UPDATE sessions SET approved=1,stage=?,window_ends=? WHERE id=?",
+      "baseline",
+      now() + 120 * 60000,
+      live,
+    );
+    return {
+      cookie: await this.cookie(uid, null),
+      demoStaff: await this.cookie(uid, null),
+      id: sid,
+      demoStudent: {
+        ...starter[0],
+        participantCode: starter[0].code,
+        sessionId: live,
+        code: ls.code,
+      },
+    };
+  }
+}

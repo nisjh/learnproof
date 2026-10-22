@@ -1,0 +1,28 @@
+import { env } from "cloudflare:workers";
+import { Service, HttpError } from "../../../lib/service";
+export const dynamic = "force-dynamic";
+export async function GET(req: Request) {
+  try {
+    const s = new Service(env.DB! as D1Database, {
+      STAFF_INVITE: (env as any).STAFF_INVITE,
+    });
+    return Response.json(
+      await s.state(
+        await s.identity(req),
+        new URL(req.url).searchParams.get("session") ?? undefined,
+      ),
+      { headers: { "Cache-Control": "no-store" } },
+    );
+  } catch (e) {
+    return Response.json(
+      {
+        error:
+          e instanceof HttpError ? e.message : "Unable to load. Please retry.",
+      },
+      {
+        status: e instanceof HttpError ? e.status : 500,
+        headers: { "Cache-Control": "no-store" },
+      },
+    );
+  }
+}

@@ -1,0 +1,416 @@
+"use client";
+import {
+  ArrowRight,
+  ArrowUpRight,
+  Check,
+  CheckCircle2,
+  ChevronRight,
+  Clock3,
+  BookOpen,
+  ShieldCheck,
+  Sparkles,
+  Target,
+} from "lucide-react";
+type R = Record<string, any>;
+export const fmt = (n: any, suffix = "") =>
+  n === null || n === undefined ? "—" : `${Math.round(n * 100) / 100}${suffix}`;
+export const stageName: Record<string, string> = {
+  baseline: "Baseline",
+  immediate: "Verification",
+  delayed: "Retention",
+};
+export function Logo() {
+  return (
+    <a href="/" className="logo" aria-label="LearnProof home">
+      <span className="logo-icon">
+        <Check size={20} strokeWidth={3} />
+      </span>
+      Learn<span>Proof</span>
+      <i>·</i>
+    </a>
+  );
+}
+export function Chip({
+  children,
+  tone = "blue",
+}: {
+  children: React.ReactNode;
+  tone?: string;
+}) {
+  return <span className={`chip ${tone}`}>{children}</span>;
+}
+export function Field({
+  label,
+  children,
+}: {
+  label: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <label className="field">
+      <span>{label}</span>
+      {children}
+    </label>
+  );
+}
+export function Empty({ text }: { text: string }) {
+  return (
+    <div className="empty">
+      <BookOpen size={28} />
+      <p>{text}</p>
+    </div>
+  );
+}
+export function Chart({ stages }: { stages: R[] }) {
+  return (
+    <div
+      className="chart"
+      role="img"
+      aria-label={stages
+        .map(
+          (s) =>
+            `${stageName[s.stage]} ${s.score === null ? "no results" : Math.round(s.score) + " percent"}`,
+        )
+        .join(", ")}
+    >
+      <div className="chart-y">
+        <span>100%</span>
+        <span>50%</span>
+        <span>0%</span>
+      </div>
+      <div className="chart-bars">
+        {stages.map((s, i) => (
+          <div className="chart-column" key={s.stage}>
+            <strong>{fmt(s.score, "%")}</strong>
+            <div
+              className={`bar bar-${i}`}
+              style={{ height: `${(s.score ?? 0) * 1.65}px` }}
+            />
+            <span>{stageName[s.stage]}</span>
+            <small>{s.n !== undefined ? `${s.n} responses` : ""}</small>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+export function Metric({
+  title,
+  value,
+  note,
+  icon,
+}: {
+  title: string;
+  value: string;
+  note: string;
+  icon: React.ReactNode;
+}) {
+  return (
+    <article className="metric card">
+      <div>
+        <span>{title}</span>
+        {icon}
+      </div>
+      <strong>{value}</strong>
+      <p>{note}</p>
+    </article>
+  );
+}
+export function ParticipantTable({
+  data,
+  onSelect,
+}: {
+  data: R;
+  onSelect: (p: R) => void;
+}) {
+  return (
+    <div className="table-scroll">
+      <table>
+        <thead>
+          <tr>
+            <th>Participant</th>
+            <th>Condition</th>
+            <th>Baseline</th>
+            <th>Verification</th>
+            <th>Retention</th>
+            <th>Review</th>
+            <th />
+          </tr>
+        </thead>
+        <tbody>
+          {data.participants.map((p: R) => (
+            <tr key={p.id}>
+              <td>
+                <button
+                  className="participant-link"
+                  onClick={() => onSelect(p)}
+                >
+                  {p.code}
+                </button>
+              </td>
+              <td>
+                <Chip tone={p.study_group === "B" ? "teal" : "neutral"}>
+                  {p.study_group === "B" ? "LearnProof" : "Comparison"}
+                </Chip>
+              </td>
+              {["baseline", "immediate", "delayed"].map((stage) => (
+                <td key={stage}>
+                  {fmt(
+                    p.attempts.find((a: R) => a.stage === stage && a.submitted)
+                      ?.score,
+                    "%",
+                  )}
+                </td>
+              ))}
+              <td>
+                {p.review_completed ? (
+                  <span className="status-done">
+                    <CheckCircle2 size={14} /> Complete
+                  </span>
+                ) : (
+                  <span className="muted">Pending</span>
+                )}
+              </td>
+              <td>
+                <button
+                  aria-label={`View ${p.code}`}
+                  onClick={() => onSelect(p)}
+                >
+                  <ChevronRight size={17} />
+                </button>
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {!data.participants.length && (
+        <Empty text="Add participants to see learning records." />
+      )}
+    </div>
+  );
+}
+export function Landing({
+  go,
+  demo,
+  busy,
+}: {
+  go: (v: string) => void;
+  demo: () => void;
+  busy: boolean;
+}) {
+  return (
+    <>
+      <header className="public-nav">
+        <Logo />
+        <nav>
+          <a href="#how">How it works</a>
+          <a href="#research">Our approach</a>
+          <a href="#pilot">For schools</a>
+        </nav>
+        <div className="nav-actions">
+          <button className="text-button" onClick={() => go("join")}>
+            Student access
+          </button>
+          <button className="button small" onClick={() => go("login")}>
+            Teacher sign in <ArrowUpRight size={15} />
+          </button>
+        </div>
+      </header>
+      <main>
+        <section className="hero wrap">
+          <div className="hero-copy">
+            <div className="eyebrow">
+              <span className="dot" /> LEARNING THAT LASTS
+            </div>
+            <h1>
+              Prove learning.
+              <br />
+              <span>Not just answers.</span>
+            </h1>
+            <p>
+              Great answers are a start. Independent understanding is the goal.
+              See what students know, close the gaps, and check what stays.
+            </p>
+            <div className="hero-buttons">
+              <button className="button" onClick={demo} disabled={busy}>
+                {busy ? "Preparing your workspace…" : "Explore the live demo"}{" "}
+                <ArrowRight size={17} />
+              </button>
+              <button className="button secondary" onClick={() => go("join")}>
+                Join a session
+              </button>
+            </div>
+            <div className="hero-note">
+              <ShieldCheck size={16} /> Built for learning. Never for catching
+              students out.
+            </div>
+          </div>
+          <div className="hero-visual">
+            <div className="mini-top">
+              <span>
+                <span className="mini-logo">✓</span> LEARNING, MADE VISIBLE
+              </span>
+              <Chip tone="teal">Synthetic example</Chip>
+            </div>
+            <div className="mini-heading">
+              <div>
+                <small>MATHEMATICS / QUADRATICS</small>
+                <h3>More than a right answer.</h3>
+              </div>
+              <div className="mini-target">
+                <Target size={27} />
+              </div>
+            </div>
+            <Chart
+              stages={[
+                { stage: "baseline", score: 40 },
+                { stage: "immediate", score: 80 },
+                { stage: "delayed", score: 70 },
+              ]}
+            />
+            <div className="insight">
+              <span className="insight-icon">
+                <Sparkles size={18} />
+              </span>
+              <div>
+                <strong>A next step, not a final label.</strong>
+                <p>Revisit signs and roots with a retrieval check.</p>
+              </div>
+              <ArrowRight size={17} />
+            </div>
+            <div className="floating-note">
+              <CheckCircle2 size={21} />
+              <span>
+                Check again in <strong>7 days</strong>
+              </span>
+            </div>
+          </div>
+        </section>
+        <div className="principles wrap">
+          <span>Designed for Grades 9–12</span>
+          <span>Works alongside your AI tools</span>
+          <span>3–5 minute verification target</span>
+          <span>Pseudonymous by design</span>
+        </div>
+        <section className="wrap section" id="how">
+          <div className="section-heading">
+            <div>
+              <div className="eyebrow">A SMALL CHECK. A CLEARER PICTURE.</div>
+              <h2>From “I get it” to “I can do it.”</h2>
+            </div>
+            <p>
+              A practical learning cycle that fits around the way you already
+              teach.
+            </p>
+          </div>
+          <div className="steps">
+            {[
+              [
+                BookOpen,
+                "01",
+                "Check the starting point",
+                "A short baseline pairs each answer with a confidence rating.",
+              ],
+              [
+                Sparkles,
+                "02",
+                "Learn with your usual tools",
+                "Use approved AI tools or our guided explanations. No chat histories required.",
+              ],
+              [
+                Target,
+                "03",
+                "Retrieve. Reflect. Improve.",
+                "Verify independently, then practice the concepts that need attention.",
+              ],
+              [
+                Clock3,
+                "04",
+                "Find out what stays",
+                "Return after a week to see what students can still demonstrate.",
+              ],
+            ].map(([Icon, n, t, d]: any) => (
+              <article className="step" key={n}>
+                <div className="step-top">
+                  <Icon size={24} />
+                  <span>{n}</span>
+                </div>
+                <h3>{t}</h3>
+                <p>{d}</p>
+              </article>
+            ))}
+          </div>
+        </section>
+        <section className="research-section" id="research">
+          <div className="wrap research-grid">
+            <div>
+              <div className="eyebrow">EVIDENCE BEFORE CLAIMS</div>
+              <h2>
+                A learning question.
+                <br />
+                An honest way to test it.
+              </h2>
+              <p>
+                Does targeted retrieval after AI-assisted study lead to stronger
+                independent retention? That’s the hypothesis we’re building
+                LearnProof to investigate.
+              </p>
+              <a
+                className="inline-link"
+                href="/research-guide.html"
+                target="_blank"
+              >
+                Read the pilot protocol <ArrowUpRight size={17} />
+              </a>
+            </div>
+            <div className="research-cards">
+              <div>
+                <span className="round-letter">A</span>
+                <strong>Comparison</strong>
+                <p>Usual AI-assisted study + general review</p>
+              </div>
+              <div>
+                <span className="round-letter teal">B</span>
+                <strong>LearnProof</strong>
+                <p>Comparable study + targeted retrieval</p>
+              </div>
+              <p className="research-footnote">
+                Same forms. Comparable review time. Baseline, verification, and
+                delayed checks. Descriptive results are not causal proof.
+              </p>
+            </div>
+          </div>
+        </section>
+        <section className="wrap section pilot" id="pilot">
+          <div>
+            <div className="eyebrow">START SMALL. LEARN TOGETHER.</div>
+            <h2>A clearer view of your classroom.</h2>
+            <p>
+              Start with quadratic equations and factorization. Preview the
+              complete workflow with synthetic data, then prepare a
+              school-approved pilot.
+            </p>
+          </div>
+          <button className="button" onClick={demo} disabled={busy}>
+            Try the teacher workspace <ArrowRight size={17} />
+          </button>
+        </section>
+        <section className="wrap limitations">
+          <ShieldCheck size={22} />
+          <p>
+            Supervised verification uses your school’s existing procedures. Home
+            self-checks are unverified; browser controls cannot establish that
+            no AI was used. Question drafts require teacher validation.
+            Preliminary interviews at one school inform this prototype; they do
+            not establish effectiveness.
+          </p>
+        </section>
+      </main>
+      <footer className="wrap footer">
+        <Logo />
+        <span>A student-led venture · Diamond Challenge 2027</span>
+        <a href="/research-guide.html">Privacy & pilot readiness</a>
+      </footer>
+    </>
+  );
+}
