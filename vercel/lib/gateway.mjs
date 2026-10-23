@@ -22,7 +22,7 @@ export async function gateway(req, transport = fetch) {
     headers.set('origin', backend);
   }
   try {
-    const response = await transport(backend + url.pathname + url.search, {method:req.method,headers,body,cache:'no-store',redirect:'manual',signal:AbortSignal.timeout(25000)});
+    const response = await transport(backend + url.pathname + url.search, {method:req.method,headers,body,cache:'no-store',redirect:'manual',signal:AbortSignal.timeout(110000)});
     if(response.status >= 300 && response.status < 400) return error('Backend unavailable.',502);
     const outgoing = new Headers({'Cache-Control':'no-store'});
     for(const name of ['content-type','content-disposition']) if(response.headers.has(name)) outgoing.set(name,response.headers.get(name));
