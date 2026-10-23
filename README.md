@@ -63,3 +63,7 @@ Read [the pilot guide](docs/PILOT_GUIDE.md), [data dictionary](docs/DATA_DICTION
 - The app does not guarantee independent work in unsupervised mode. Supervised labels record the teacher-selected setting, not technological proof of independence.
 - Deletion removes active application records; hosting backups and legal retention depend on the operator's policy. Individual withdrawal can be handled by a scoped administrative deletion procedure; the UI currently deletes a whole session.
 - Sessions are capped at 150 participants for this first pilot. Workload and satisfaction are self-reported. Rate limits, compact requests and scoped access are implemented, but this is not an independent penetration test or a legal compliance certification.
+
+## Vercel deployment
+
+The `vercel/` project builds this same frontend using standard Next.js and connects it through a same-origin API gateway to the existing Sites backend and D1 database. Import `nisjh/learnproof` with root directory `vercel` and include source files outside that directory. See [Vercel setup and architecture](vercel/README.md). Backend changes still require a separate Sites deployment.

@@ -1,0 +1,11 @@
+node_modules/
+.next/
+.vercel/
+app/page.tsx
+app/ui.tsx
+app/globals.css
+app/layout.tsx
+public/
+next-env.d.ts
+*.tsbuildinfo
+.env*
