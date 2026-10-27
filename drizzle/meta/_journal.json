@@ -8,6 +8,13 @@
       "when": 1792598680713,
       "tag": "0000_loose_baron_strucker",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "6",
+      "when": 1793063585871,
+      "tag": "0001_small_sharon_ventura",
+      "breakpoints": true
     }
   ]
 }

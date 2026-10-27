@@ -38,6 +38,8 @@ import {
   fmt,
   stageName,
 } from "./ui";
+import { CheckWizard } from "./check-wizard";
+import { TeacherWorkspace, StudentWorkspace, ClassJoin } from "./workspaces";
 type R = Record<string, any>;
 const date = (n: number) =>
   n ? new Date(n).toLocaleString() : "Not scheduled";
@@ -105,6 +107,16 @@ export default function App() {
     const d = (await res.json()) as R;
     if (!res.ok) throw Error(d.error);
     setData(d);
+    if (d.user)
+      setView((v) =>
+        v === "home"
+          ? d.user.role === "student"
+            ? "student"
+            : d.user.role === "researcher"
+              ? "research"
+              : "teacher"
+          : v,
+      );
     return d;
   }
   useEffect(() => {
@@ -134,6 +146,32 @@ export default function App() {
       setBusy(false);
     }
   }
+  const [draftStatus, setDraftStatus] = useState("");
+  useEffect(() => {
+    if (!assessment) return;
+    setDraftStatus("Saving…");
+    const timer = setTimeout(() => {
+      fetch("/api/action", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "save-draft",
+          stage: assessment.stage,
+          answers,
+        }),
+      })
+        .then(async (r) => {
+          if (!r.ok) throw Error();
+          setDraftStatus("Draft saved");
+        })
+        .catch(() =>
+          setDraftStatus(
+            "Draft not saved — check your connection before leaving.",
+          ),
+        );
+    }, 600);
+    return () => clearTimeout(timer);
+  }, [answers, assessment]);
   const safe = (f: () => Promise<any>) => {
     void f().catch((e) => setError(e.message));
   };
@@ -177,7 +215,7 @@ export default function App() {
     student = data?.user?.role === "student";
   async function start(stage: string) {
     const r = await api("start", { stage }, false);
-    setAnswers({});
+    setAnswers(r.draft ?? {});
     setCurrent(0);
     setQuestionStart(Date.now());
     setAssessment(r);
@@ -205,7 +243,9 @@ export default function App() {
     await api("submit", { stage: assessment!.stage, answers: all });
     setAssessment(null);
     setNotice(
-      "Submitted. Feedback will be released when your teacher closes the window.",
+      data?.session?.workflow === "self-paced"
+        ? "Submitted and saved. Your next step is ready."
+        : "Submitted. Feedback will be released when your teacher closes the window.",
     );
   }
   const alerts = (
@@ -228,7 +268,7 @@ export default function App() {
       )}
     </>
   );
-  if (view === "home")
+  if (view === "home" && !data?.user)
     return (
       <>
         {alerts}
@@ -270,58 +310,79 @@ export default function App() {
               {view === "join"
                 ? "Join your session"
                 : view === "register"
-                  ? "Create a staff account"
+                  ? "Create your teacher account"
                   : "Welcome back"}
             </h2>
             <p className="muted">
               {view === "join"
                 ? "No personal account. Just your learning."
-                : "School-authorized teachers and researchers."}
+                : "Start with your email. No school invitation needed."}
             </p>
             {view === "join" ? (
-              <form onSubmit={(e) => safe(() => join(e))}>
-                <Field label="Session code">
-                  <input
-                    name="code"
-                    required
-                    maxLength={20}
-                    placeholder="From your teacher"
-                  />
-                </Field>
-                <Field label="Participant ID">
-                  <input
-                    name="participant"
-                    required
-                    maxLength={20}
-                    placeholder="e.g. P001"
-                  />
-                </Field>
-                <Field label="Private access key">
-                  <input
-                    name="pin"
-                    required
-                    maxLength={30}
-                    type="password"
-                    autoComplete="off"
-                  />
-                </Field>
-                <button className="button full" disabled={busy}>
-                  Join learning session <ArrowRight size={17} />
-                </button>
-                <p className="fine">
-                  Keep your access key private. It protects your learning
-                  record.
-                </p>
-              </form>
+              <>
+                <ClassJoin
+                  api={api}
+                  busy={busy}
+                  onJoined={async () => {
+                    setSid("");
+                    await load("");
+                    go("student");
+                  }}
+                />
+                <details>
+                  <summary>Have an existing session ID and access key?</summary>{" "}
+                  <form onSubmit={(e) => safe(() => join(e))}>
+                    <Field label="Session code">
+                      <input
+                        name="code"
+                        required
+                        maxLength={20}
+                        placeholder="From your teacher"
+                      />
+                    </Field>
+                    <Field label="Participant ID">
+                      <input
+                        name="participant"
+                        required
+                        maxLength={20}
+                        placeholder="e.g. P001"
+                      />
+                    </Field>
+                    <Field label="Private access key">
+                      <input
+                        name="pin"
+                        required
+                        maxLength={30}
+                        type="password"
+                        autoComplete="off"
+                      />
+                    </Field>
+                    <button className="button full" disabled={busy}>
+                      Join learning session <ArrowRight size={17} />
+                    </button>
+                    <p className="fine">
+                      Keep your access key private. It protects your learning
+                      record.
+                    </p>
+                  </form>
+                </details>
+              </>
             ) : (
               <form onSubmit={(e) => safe(() => login(e, view === "register"))}>
-                <Field label="Staff username">
+                <Field
+                  label={
+                    view === "register"
+                      ? "Email address"
+                      : "Email or existing username"
+                  }
+                >
                   <input
                     required
                     name="username"
+                    type={view === "register" ? "email" : "text"}
                     autoComplete="username"
                     minLength={3}
-                    maxLength={40}
+                    maxLength={254}
                   />
                 </Field>
                 <Field label="Password">
@@ -337,19 +398,22 @@ export default function App() {
                 </Field>
                 {view === "register" && (
                   <>
-                    <Field label="School invitation">
-                      <input required name="invite" type="password" />
-                    </Field>
-                    <Field label="Role">
-                      <select name="role">
-                        <option value="teacher">Teacher</option>
-                        <option value="researcher">Researcher</option>
-                      </select>
-                    </Field>
-                    <p className="fine">
-                      Researchers only see sessions explicitly shared with their
-                      account.
-                    </p>
+                    <details>
+                      <summary>Optional staff invitation</summary>
+                      <Field label="School invitation">
+                        <input name="invite" type="password" />
+                      </Field>
+                      <Field label="Role">
+                        <select name="role">
+                          <option value="teacher">Teacher</option>
+                          <option value="researcher">Researcher</option>
+                        </select>
+                      </Field>
+                      <p className="fine">
+                        Researchers only see sessions explicitly shared with
+                        their account.
+                      </p>
+                    </details>
                   </>
                 )}
                 <button className="button full" disabled={busy}>
@@ -363,7 +427,7 @@ export default function App() {
                 >
                   {view === "register"
                     ? "Already have an account? Sign in"
-                    : "Have a staff invitation? Create account"}
+                    : "New here? Create a teacher account"}
                 </button>
               </form>
             )}
@@ -392,13 +456,18 @@ export default function App() {
         </div>
         <nav>
           {(student
-            ? [[GraduationCap, "student", "My learning"]]
+            ? [
+                [LayoutDashboard, "student", "Home"],
+                [BookOpen, "learning", "My Learning"],
+                [BarChart3, "progress", "Progress"],
+              ]
             : data?.user?.role === "researcher"
               ? [[FlaskConical, "research", "Research & impact"]]
               : [
-                  [LayoutDashboard, "teacher", "Class overview"],
-                  [BookOpen, "assessments", "Assessments"],
-                  [FlaskConical, "research", "Research & impact"],
+                  [LayoutDashboard, "teacher", "Home"],
+                  [Users, "classes", "Classes"],
+                  [BarChart3, "insights", "Insights"],
+                  [ShieldCheck, "settings", "Settings"],
                 ]
           ).map(([Icon, v, label]: any) => (
             <button
@@ -451,7 +520,7 @@ export default function App() {
         </div>
       </aside>
       <div className="app-main">
-        <header className="app-topbar">
+        <header className="app-topbar" role="banner">
           <button
             className="mobile-toggle"
             onClick={() => setMobile(!mobile)}
@@ -467,8 +536,21 @@ export default function App() {
                 : view === "assessments"
                   ? "Assessments"
                   : student
-                    ? "My learning"
-                    : "Class overview"}
+                    ? ((
+                        {
+                          student: "Home",
+                          learning: "My Learning",
+                          progress: "Progress",
+                        } as R
+                      )[view] ?? "Home")
+                    : ((
+                        {
+                          teacher: "Home",
+                          classes: "Classes",
+                          insights: "Insights",
+                          settings: "Settings",
+                        } as R
+                      )[view] ?? "Home")}
             </strong>
           </div>
           <div>
@@ -478,13 +560,31 @@ export default function App() {
             <span className="top-avatar">{student ? "P" : "LP"}</span>
           </div>
         </header>
-        {(data?.user?.synthetic || s?.synthetic) && (
+        {!!(data?.user?.synthetic || s?.synthetic) && (
           <div className="demo-banner">
             <FlaskConical size={16} />
             <strong>Synthetic demonstration</strong>
             <span>
               Illustrative records only. No evidence of learning impact.
             </span>
+            {!student && credentials && (
+              <button
+                onClick={() =>
+                  safe(async () => {
+                    await api(
+                      "demo-student",
+                      { participantId: credentials.id },
+                      false,
+                    );
+                    setSid("");
+                    await load("");
+                    go("student");
+                  })
+                }
+              >
+                Try as student <ArrowRight size={13} />
+              </button>
+            )}
             {student && (
               <button
                 onClick={() =>
@@ -518,59 +618,19 @@ export default function App() {
             </div>
           ) : student ? (
             <>
-              <div className="page-heading">
-                <div>
-                  <div className="eyebrow">YOUR NEXT STEP</div>
-                  <h1>Make your understanding stick.</h1>
-                  <p>{data.session.name}</p>
-                </div>
-                <Chip
-                  tone={data.session.mode === "supervised" ? "teal" : "amber"}
-                >
-                  {data.session.mode === "supervised"
-                    ? "Supervised verification"
-                    : "Unsupervised self-check"}
-                </Chip>
-              </div>
-              <div className="student-progress">
-                {[
-                  "baseline",
-                  "learning",
-                  "immediate",
-                  "practice",
-                  "delayed",
-                ].map((v, i) => (
-                  <div
-                    key={v}
-                    className={
-                      data.attempts.some((a: R) => a.stage === v && a.submitted)
-                        ? "done"
-                        : ""
-                    }
-                  >
-                    <span>{i + 1}</span>
-                    <strong>
-                      {
-                        (
-                          {
-                            learning: "Study",
-                            practice: "Retrieve",
-                            ...stageName,
-                          } as R
-                        )[v]
-                      }
-                    </strong>
-                  </div>
-                ))}
-              </div>
               {assessment ? (
                 <section className="card assessment-card">
                   <div className="card-header">
                     <div>
                       <div className="eyebrow">
-                        {stageName[assessment.stage]} · INDEPENDENT CHECK
+                        {stageName[assessment.stage]} ·{" "}
+                        {data.session.mode === "supervised"
+                          ? "TEACHER-SUPERVISED"
+                          : "UNSUPERVISED SELF-CHECK"}
                       </div>
-                      <h2>Take a moment. Think it through.</h2>
+                      <h1 className="assessment-title">
+                        Take a moment. Think it through.
+                      </h1>
                     </div>
                     <Chip>
                       {current + 1} of {assessment.questions.length}
@@ -579,6 +639,9 @@ export default function App() {
                   <p className="fine">
                     Use your own understanding. No hints during this check.
                     Window closes {date(assessment.windowEnds)}.
+                  </p>
+                  <p className="fine" role="status">
+                    {draftStatus}
                   </p>
                   <progress
                     value={current + 1}
@@ -718,7 +781,7 @@ export default function App() {
                           assessment.questions.some(
                             (q: R) =>
                               !answers[q.id]?.answer ||
-                              answers[q.id]?.confidence === undefined,
+                              answers[q.id]?.confidence == null,
                           )
                         }
                         onClick={() => safe(submit)}
@@ -729,301 +792,42 @@ export default function App() {
                   </div>
                 </section>
               ) : (
-                <>
-                  <div className="student-grid">
-                    <section className="card">
-                      <div className="card-header">
-                        <h2>Your learning checks</h2>
-                        <Target size={21} />
-                      </div>
-                      {["baseline", "immediate", "delayed"].map((stage, i) => {
-                        const a = data.attempts.find(
-                            (a: R) => a.stage === stage,
-                          ),
-                          due = data.attempts.find(
-                            (a: R) => a.stage === "immediate",
-                          )?.retentionDue;
-                        return (
-                          <div className="check-row" key={stage}>
-                            <span
-                              className={`check-number ${a?.submitted ? "checked" : ""}`}
-                            >
-                              {a?.submitted ? <Check size={18} /> : i + 1}
-                            </span>
-                            <div>
-                              <h3>{stageName[stage]}</h3>
-                              <p>
-                                {a?.submitted
-                                  ? "Submitted · feedback below"
-                                  : stage === "delayed" && due
-                                    ? `Due ${date(due)}`
-                                    : "3–5 minute target · confidence after each answer"}
-                              </p>
-                            </div>
-                            <button
-                              className="button small secondary"
-                              disabled={
-                                busy ||
-                                !!a?.submitted ||
-                                data.session.stage !== stage ||
-                                data.session.windowEnds < Date.now() ||
-                                (stage === "delayed" && due > Date.now())
-                              }
-                              onClick={() => safe(() => start(stage))}
-                            >
-                              {a?.submitted ? "Done" : "Start"}{" "}
-                              <ArrowRight size={14} />
-                            </button>
-                          </div>
-                        );
-                      })}
-                      <div className="inline-note">
-                        <Clock3 size={16} /> Your teacher controls availability.
-                        Refresh when a window opens.
-                      </div>
-                      <button
-                        className="text-button"
-                        onClick={() => safe(() => load())}
-                      >
-                        Refresh availability <RotateCcw size={14} />
-                      </button>
-                    </section>
-                    <section className="card learning-card">
-                      <div className="eyebrow">BETWEEN CHECKS</div>
-                      <h2>
-                        Think it through.
-                        <br />
-                        Then try it yourself.
-                      </h2>
-                      <p>
-                        Use your teacher’s approved study tool or our guided
-                        materials. Keep private AI conversations private.
-                      </p>
-                      <button
-                        className="button"
-                        disabled={
-                          !data.attempts.some(
-                            (a: R) => a.stage === "baseline" && a.submitted,
-                          ) || busy
-                        }
-                        onClick={() =>
-                          safe(async () => {
-                            await api("learning");
-                            setModal("learning");
-                          })
-                        }
-                      >
-                        Open guided learning <BookOpen size={16} />
-                      </button>
-                      <span className="fine">
-                        Study condition {data.participant.group}:{" "}
-                        {data.participant.group === "B"
-                          ? "targeted retrieval"
-                          : "general review"}{" "}
-                        after verification.
-                      </span>
-                    </section>
-                  </div>
-                  {data.session.release.includes("immediate") &&
-                    data.attempts.some(
-                      (a: R) => a.stage === "immediate" && a.submitted,
-                    ) && (
-                      <section className="card">
-                        <div className="card-header">
-                          <div>
-                            <div className="eyebrow">
-                              REVIEW PERIOD · {data.session.reviewMinutes}{" "}
-                              MINUTES
-                            </div>
-                            <h2>
-                              {data.participant.group === "B"
-                                ? "A little practice, where it matters."
-                                : "General review"}
-                            </h2>
-                          </div>
-                          <Chip tone="teal">
-                            {data.participant.reviewCompleted
-                              ? "Completed"
-                              : "Ready"}
-                          </Chip>
-                        </div>
-                        <p className="muted">
-                          Both conditions use the same duration. Start the timer
-                          before reviewing.
-                        </p>
-                        <div className="button-row">
-                          <button
-                            className="button secondary"
-                            disabled={
-                              busy || !!data.participant.reviewCompleted
-                            }
-                            onClick={() =>
-                              safe(async () => {
-                                await api("review-start");
-                                setNotice("Review timer started.");
-                              })
-                            }
-                          >
-                            Start review timer <Clock3 size={16} />
-                          </button>
-                          <button
-                            className="button"
-                            disabled={
-                              busy || !!data.participant.reviewCompleted
-                            }
-                            onClick={() => safe(() => api("review-complete"))}
-                          >
-                            Mark review complete <Check size={16} />
-                          </button>
-                        </div>
-                        {data.participant.group === "B" ? (
-                          <div className="practice-grid">
-                            {data.practice.map((q: R) => (
-                              <button
-                                className="practice-item"
-                                key={q.id}
-                                onClick={() => {
-                                  setDetail(q);
-                                  setPracticeResult(null);
-                                  setModal("practice");
-                                }}
-                              >
-                                <span className="practice-icon">
-                                  {q.done ? (
-                                    <CheckCircle2 size={23} />
-                                  ) : (
-                                    <Target size={23} />
-                                  )}
-                                </span>
-                                <strong>{q.concept}</strong>
-                                <span>
-                                  {q.done
-                                    ? "Retrieved · revisit"
-                                    : "Retrieve before reveal"}
-                                </span>
-                                <ArrowUpRight size={17} />
-                              </button>
-                            ))}
-                          </div>
-                        ) : (
-                          <div className="material-grid">
-                            {Object.entries(data.materials ?? {}).map(
-                              ([c, t]: any) => (
-                                <article key={c}>
-                                  <h3>{c}</h3>
-                                  <p>{t}</p>
-                                </article>
-                              ),
-                            )}
-                          </div>
-                        )}
-                      </section>
-                    )}
-                  <section className="card">
-                    <div className="card-header">
-                      <div>
-                        <div className="eyebrow">EVIDENCE OF YOUR PROGRESS</div>
-                        <h2>Your learning report</h2>
-                      </div>
-                      <BarChart3 size={21} />
-                    </div>
-                    {!data.reports.length ? (
-                      <Empty text="Your report begins after your first independent check." />
-                    ) : (
-                      <>
-                        <Chart
-                          stages={["baseline", "immediate", "delayed"].map(
-                            (stage) => ({
-                              stage,
-                              score:
-                                data.reports.find((r: R) => r.stage === stage)
-                                  ?.score ?? null,
-                            }),
-                          )}
-                        />
-                        <p className="fine">
-                          A few questions offer a signal, not a complete measure
-                          of mastery. Lower Brier scores mean confidence better
-                          matched correctness.
-                        </p>
-                        {data.reports.map((r: R) => (
-                          <details key={r.stage}>
-                            <summary>
-                              {stageName[r.stage]}{" "}
-                              <span>
-                                {r.withheld
-                                  ? "Feedback held until window closes"
-                                  : `${fmt(r.score, "%")} · Brier ${fmt(r.brier)}`}
-                              </span>
-                            </summary>
-                            {!r.withheld &&
-                              r.rows.map((row: R) => (
-                                <div
-                                  className="report-row"
-                                  key={row.question_id}
-                                >
-                                  <Chip tone={row.correct ? "teal" : "amber"}>
-                                    {row.correct
-                                      ? "Demonstrated"
-                                      : "Keep practicing"}
-                                  </Chip>
-                                  <strong>{row.concept}</strong>
-                                  <p>
-                                    Your answer: {row.answer} · Confidence{" "}
-                                    {row.confidence}%
-                                  </p>
-                                  <p>{row.explanation}</p>
-                                  {!row.correct && row.confidence >= 70 && (
-                                    <p className="calibration-note">
-                                      You felt confident here. Explain each step
-                                      aloud, then check it against the worked
-                                      reasoning.
-                                    </p>
-                                  )}
-                                </div>
-                              ))}
-                          </details>
-                        ))}
-                      </>
-                    )}
-                  </section>
-                  <section className="card">
-                    <h2>How did this session feel?</h2>
-                    <form
-                      className="feedback-form"
-                      onSubmit={(e) => {
-                        const f = fields(e);
-                        safe(async () => {
-                          await api("feedback", {
-                            rating: Number(f.rating),
-                            text: f.text,
-                          });
-                          setNotice("Feedback saved. Thank you.");
-                        });
-                      }}
-                    >
-                      <Field label="Usefulness (1 = low, 5 = high)">
-                        <select name="rating">
-                          {[1, 2, 3, 4, 5].map((v) => (
-                            <option key={v}>{v}</option>
-                          ))}
-                        </select>
-                      </Field>
-                      <Field label="Optional feedback — no personal details">
-                        <input
-                          name="text"
-                          maxLength={1000}
-                          placeholder="What helped?"
-                        />
-                      </Field>
-                      <button className="button secondary" disabled={busy}>
-                        Save feedback
-                      </button>
-                    </form>
-                  </section>
-                </>
+                <StudentWorkspace
+                  data={data}
+                  view={view}
+                  api={api}
+                  start={start}
+                  learn={async () => {
+                    await api("learning");
+                    setModal("learning");
+                  }}
+                  practice={() => {
+                    const q = data.practice?.find((q: R) => !q.done);
+                    if (q) {
+                      setDetail(q);
+                      setPracticeResult(null);
+                      setModal("practice");
+                    } else {
+                      setModal("learning");
+                    }
+                  }}
+                />
               )}
             </>
+          ) : data.user.role === "teacher" &&
+            ["teacher", "classes", "insights", "settings"].includes(view) ? (
+            <TeacherWorkspace
+              data={data}
+              view={view}
+              api={api}
+              go={go}
+              select={select}
+              create={() => setModal("create")}
+              openParticipant={(p) => {
+                setDetail(p);
+                setModal("participant");
+              }}
+            />
           ) : (
             <>
               <div className="page-heading">
@@ -1845,22 +1649,106 @@ export default function App() {
             </>
           )}
         </main>
-        <footer className="app-footer">
+        <footer className="app-footer" role="contentinfo">
           <span>LearnProof · Prove learning. Not just answers.</span>
           <span>Learning signals, never punitive judgments.</span>
         </footer>
       </div>
-      {s && m && <section className="print-summary">
-        <Logo/><h1>Class learning summary</h1><h2>{s.name}</h2>
-        <p>{s.class_name} · {s.synthetic ? 'SYNTHETIC DEMONSTRATION — NOT RESEARCH EVIDENCE' : 'Authorized pilot data'} · {s.mode === 'supervised' ? 'Supervised verification' : 'Unsupervised self-check'}</p>
-        <table><thead><tr><th>Stage</th><th>Mean score</th><th>Completed / assigned</th></tr></thead><tbody>{m.stages.map((a:R)=><tr key={a.stage}><td>{stageName[a.stage]}</td><td>{fmt(a.score,'%')}</td><td>{a.n} / {data?.participants.length}</td></tr>)}</tbody></table>
-        <p>Completed cycles: {m.completed} · Review completion: {m.reviewCompleted} · Brier calibration: {fmt(m.brier)}</p>
-        <h2>Concepts to revisit</h2><ul>{Object.entries(m.misconceptions).sort((a:any,b:any)=>b[1]-a[1]).slice(0,5).map(([concept,n])=><li key={concept}>{concept}: {String(n)} incorrect responses</li>)}</ul>
-        <p>Suggested next step: a short retrieval warm-up on the most frequent concept, followed by a check of students’ explanations.</p>
-        <h2>Study comparison</h2><table><thead><tr><th>Condition</th><th>Assigned</th><th>Delayed mean (n)</th><th>Paired change</th></tr></thead><tbody>{m.groups.map((g:R)=><tr key={g.group}><td>{g.group==='A'?'A · General review':'B · Targeted retrieval'}</td><td>{g.n}</td><td>{fmt(g.delayed.mean,'%')} ({g.delayed.n})</td><td>{fmt(g.gain.mean,' pp')}</td></tr>)}</tbody></table>
-        <p>Baseline-adjusted difference (B − A): {fmt(m.adjusted.difference,' pp')} · Complete pairs: {m.adjusted.n}</p>
-        <p>Missing checks are not automatically dropouts. Short forms provide limited evidence. Group differences and adjustments are descriptive, not causal effects. Supervision is a recorded setting, not technological proof of independence.</p>
-      </section>}
+      {s && m && (
+        <section className="print-summary">
+          <Logo />
+          <h1>Class learning summary</h1>
+          <h2>{s.name}</h2>
+          <p>
+            {s.class_name} ·{" "}
+            {s.synthetic
+              ? "SYNTHETIC DEMONSTRATION — NOT RESEARCH EVIDENCE"
+              : s.school_approved
+                ? "Authorized pilot data"
+                : "Classroom learning data"}{" "}
+            ·{" "}
+            {s.mode === "supervised"
+              ? "Supervised verification"
+              : "Unsupervised self-check"}
+          </p>
+          <table>
+            <thead>
+              <tr>
+                <th>Stage</th>
+                <th>Mean score</th>
+                <th>Completed / assigned</th>
+              </tr>
+            </thead>
+            <tbody>
+              {m.stages.map((a: R) => (
+                <tr key={a.stage}>
+                  <td>{stageName[a.stage]}</td>
+                  <td>{fmt(a.score, "%")}</td>
+                  <td>
+                    {a.n} / {data?.participants.length}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <p>
+            Completed cycles: {m.completed} · Review completion:{" "}
+            {m.reviewCompleted} · Brier calibration: {fmt(m.brier)}
+          </p>
+          <h2>Concepts to revisit</h2>
+          <ul>
+            {Object.entries(m.misconceptions)
+              .sort((a: any, b: any) => b[1] - a[1])
+              .slice(0, 5)
+              .map(([concept, n]) => (
+                <li key={concept}>
+                  {concept}: {String(n)} incorrect responses
+                </li>
+              ))}
+          </ul>
+          <p>
+            Suggested next step: a short retrieval warm-up on the most frequent
+            concept, followed by a check of students’ explanations.
+          </p>
+          <h2>Study comparison</h2>
+          <table>
+            <thead>
+              <tr>
+                <th>Condition</th>
+                <th>Assigned</th>
+                <th>Delayed mean (n)</th>
+                <th>Paired change</th>
+              </tr>
+            </thead>
+            <tbody>
+              {m.groups.map((g: R) => (
+                <tr key={g.group}>
+                  <td>
+                    {g.group === "A"
+                      ? "A · General review"
+                      : "B · Targeted retrieval"}
+                  </td>
+                  <td>{g.n}</td>
+                  <td>
+                    {fmt(g.delayed.mean, "%")} ({g.delayed.n})
+                  </td>
+                  <td>{fmt(g.gain.mean, " pp")}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <p>
+            Baseline-adjusted difference (B − A):{" "}
+            {fmt(m.adjusted.difference, " pp")} · Complete pairs: {m.adjusted.n}
+          </p>
+          <p>
+            Missing checks are not automatically dropouts. Short forms provide
+            limited evidence. Group differences and adjustments are descriptive,
+            not causal effects. Supervision is a recorded setting, not
+            technological proof of independence.
+          </p>
+        </section>
+      )}
       {modal && (
         <div className="modal-backdrop" onClick={() => setModal("")}>
           <section
@@ -1878,121 +1766,20 @@ export default function App() {
               <X size={22} />
             </button>
             {alerts}
-            {modal === "create" && (
-              <>
-                <div className="eyebrow">START A LEARNING CYCLE</div>
-                <h2>Create a session</h2>
-                <form
-                  onSubmit={(e) => {
-                    const f = fields(e);
-                    safe(async () => {
-                      const r = await api(
-                        "create",
-                        {
-                          ...f,
-                          delayDays: Number(f.delayDays),
-                          reviewMinutes: Number(f.reviewMinutes),
-                          shortForm: f.form === "short",
-                          synthetic: f.dataType !== "pilot",
-                          schoolApproved: f.schoolApproved === "on",
-                        },
-                        false,
-                      );
-                      setSid(r.id);
-                      await load(r.id);
-                      setModal("");
-                      go("assessments");
-                    });
-                  }}
-                >
-                  <Field label="Class">
-                    <select name="classId">
-                      <option value="">Create a new class below</option>
-                      {data?.classes?.map((c: R) => (
-                        <option key={c.id} value={c.id}>
-                          {c.name}
-                        </option>
-                      ))}
-                    </select>
-                  </Field>
-                  <Field label="New class name (if creating)">
-                    <input
-                      name="className"
-                      placeholder="Mathematics · Grade 10"
-                      maxLength={100}
-                    />
-                  </Field>
-                  <Field label="Session title">
-                    <input
-                      name="name"
-                      required
-                      placeholder="Quadratics & factorization"
-                      maxLength={100}
-                    />
-                  </Field>
-                  <div className="two-fields">
-                    <Field label="Assessment setting">
-                      <select name="mode">
-                        <option value="supervised">
-                          Teacher-supervised verification
-                        </option>
-                        <option value="unsupervised">
-                          Unsupervised home self-check
-                        </option>
-                      </select>
-                    </Field>
-                    <Field label="Data type">
-                      <select
-                        name="dataType"
-                        disabled={!!data?.user?.synthetic}
-                      >
-                        <option value="synthetic">Synthetic testing</option>
-                        <option value="pilot">Authorized school pilot</option>
-                      </select>
-                    </Field>
-                  </div>
-                  <div className="two-fields">
-                    <Field label="Retention delay (days)">
-                      <input
-                        name="delayDays"
-                        type="number"
-                        min="1"
-                        max="30"
-                        defaultValue="7"
-                        required
-                      />
-                    </Field>
-                    <Field label="Review duration (minutes)">
-                      <input
-                        name="reviewMinutes"
-                        type="number"
-                        min="1"
-                        max="30"
-                        defaultValue="5"
-                        required
-                      />
-                    </Field>
-                  </div>
-                  <Field label="Assessment length">
-                    <select name="form">
-                      <option value="short">
-                        5 matched questions · 3–5 minute target
-                      </option>
-                      <option value="full">
-                        10 questions · 8–10 minute estimate
-                      </option>
-                    </select>
-                  </Field>
-                  <label className="checkbox">
-                    <input name="schoolApproved" type="checkbox" />
-                    For a real pilot, I confirm school authorization and
-                    required consent/assent are in place.
-                  </label>
-                  <button className="button full" disabled={busy}>
-                    Create session <ArrowRight size={16} />
-                  </button>
-                </form>
-              </>
+            {modal === "create" && data && (
+              <CheckWizard
+                data={data}
+                api={api}
+                busy={busy}
+                onAssigned={async (id) => {
+                  setModal("");
+                  await select(id);
+                  go("classes");
+                  setNotice(
+                    "Check assigned. Copy your class join link to invite students.",
+                  );
+                }}
+              />
             )}
             {modal === "roster" && (
               <>

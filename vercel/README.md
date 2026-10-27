@@ -6,7 +6,7 @@ Import `nisjh/learnproof`, select root directory `vercel`, enable source files o
 
 Only `/api/action`, `/api/state`, and `/api/export` are forwarded. The gateway enforces same-origin mutations and a 64 KB body limit, forwards only LearnProof cookies, preserves both HttpOnly session cookies, disables caching, and rejects upstream redirects. Existing backend authorization still applies. Authentication rate limits are applied by the backend to Vercel egress IPs, so heavy concurrent login traffic can share a limit; reassess before scaling a school rollout.
 
-Git pushes rebuild the frontend/gateway after Vercel Git integration is enabled. Changes to the Cloudflare service still require a Sites deployment. Public access does not enable staff registration without the existing backend invitation configuration.
+Git pushes rebuild the frontend/gateway after Vercel Git integration is enabled. Changes to the Cloudflare service still require a Sites deployment. Email/password teacher registration is open without an invitation. Legacy invitations remain required for researcher self-registration. Deploy the backend migration before the updated frontend.
 
 ## Verification (2026-10-23)
 

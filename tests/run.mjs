@@ -491,6 +491,344 @@ await test("baseline-adjusted regression recovers known association and guards s
     null,
   );
 });
+let independentTeacher, classId, member, fullId;
+const template = bank.filter(
+  (q) => q.stage !== "practice" && Number(q.id.split("-").at(-1)) <= 5,
+);
+await test("email self-registration without invite; privileged role escalation denied", async () => {
+  const publicService = new Service(db);
+  const r = await publicService.act(
+    request(),
+    {
+      action: "register",
+      username: "newteacher@example.test",
+      password: "a-long-test-password",
+    },
+    null,
+  );
+  independentTeacher = await service.identity(request("lp=" + r.cookie));
+  assert.equal(independentTeacher.role, "teacher");
+  assert.equal((await publicService.state(null)).registrationEnabled, true);
+  for (const role of ["researcher", "admin"])
+    await assert.rejects(
+      act(null, "register", {
+        username: role + "@example.test",
+        password: "a-long-test-password",
+        role,
+      }),
+      /invitation/,
+    );
+  assert.ok(
+    (
+      await act(null, "login", {
+        username: "newteacher@example.test",
+        password: "a-long-test-password",
+      })
+    ).cookie,
+  );
+});
+await test("class creation, code joining, persistent member login and owner isolation", async () => {
+  classId = (
+    await act(independentTeacher, "create-class", {
+      name: "Self-service class",
+    })
+  ).id;
+  const c = (await service.state(independentTeacher)).classes.find(
+    (c) => c.id === classId,
+  );
+  assert.ok(c.join_code);
+  await assert.rejects(
+    act(other, "rename-class", { classId, name: "stolen" }),
+    /access/,
+  );
+  const r = await act(null, "join-class", {
+    code: c.join_code,
+    alias: "learner1",
+    password: "my-private-learning-password",
+    newMember: true,
+  });
+  member = await service.identity(request("lp=" + r.cookie));
+  assert.equal((await service.state(member)).className, c.name);
+  await assert.rejects(
+    act(null, "join-class", {
+      code: c.join_code,
+      alias: "learner1",
+      password: "incorrect-long-password",
+      newMember: true,
+    }),
+    /incorrect/,
+  );
+  const returning = await act(null, "join-class", {
+    code: c.join_code,
+    alias: "learner1",
+    password: "my-private-learning-password",
+  });
+  assert.ok(returning.cookie);
+  assert.equal((await service.state(independentTeacher)).members.length, 1);
+});
+await test("reviewed assignment validates questions, parallel concepts and ownership", async () => {
+  const payload = {
+    classId,
+    name: "Full cycle",
+    objective: "Solve quadratic equations",
+    checkType: "full",
+    questions: template,
+    reviewed: true,
+    reviewMinutes: 1,
+    setupMs: 120000,
+  };
+  await assert.rejects(act(other, "assign", payload), /access/);
+  await assert.rejects(
+    act(independentTeacher, "assign", { ...payload, reviewed: false }),
+    /Review/,
+  );
+  await assert.rejects(
+    act(independentTeacher, "assign", {
+      ...payload,
+      questions: template.filter((q) => q.stage !== "delayed"),
+    }),
+    /required stage/,
+  );
+  await assert.rejects(
+    act(independentTeacher, "assign", {
+      ...payload,
+      questions: template.map((q) =>
+        q.id === "baseline-01" ? { ...q, answer: "arbitrary text" } : q,
+      ),
+    }),
+    /roots/,
+  );
+  fullId = (await act(independentTeacher, "assign", payload)).id;
+  const state = await service.state(independentTeacher, fullId);
+  assert.equal(state.selected.setup_minutes, 2);
+  assert.equal(state.selected.workflow, "self-paced");
+  assert.equal((await service.state(member)).assignments.length, 1);
+  await assert.rejects(act(member, "open-check", { sessionId: sid }), /access/);
+  await act(member, "open-check", { sessionId: fullId });
+  member = await service.one("SELECT * FROM auth WHERE token=?", member.token);
+});
+await test("student draft survives reload; self-paced full cycle scores and releases per student", async () => {
+  let r = await act(member, "start", { stage: "baseline" });
+  assert.ok(
+    r.questions.every((q) => !("answer" in q) && !("explanation" in q)),
+  );
+  await act(member, "save-draft", {
+    stage: "baseline",
+    answers: {
+      [r.questions[0].id]: { answer: "-2, 3", confidence: 75, timeMs: 1000 },
+    },
+  });
+  r = await act(member, "start", { stage: "baseline" });
+  assert.equal(r.draft[r.questions[0].id].confidence, 75);
+  const answer = async (stage, wrong = false) => {
+    const a = await act(member, "start", { stage });
+    await act(member, "submit", {
+      stage,
+      answers: a.questions.map((q, i) => ({
+        id: q.id,
+        answer:
+          wrong && i === 0 ? "999" : template.find((t) => t.id === q.id).answer,
+        confidence: 80,
+        timeMs: 1000,
+      })),
+    });
+  };
+  await answer("baseline");
+  await assert.rejects(
+    act(member, "start", { stage: "immediate" }),
+    /learning/,
+  );
+  await act(member, "learning");
+  await answer("immediate", true);
+  const state = await service.state(member);
+  assert.equal(state.reports.find((r) => r.stage === "immediate").score, 80);
+  assert.ok(state.practice.length > 0);
+  assert.ok(
+    state.attempts.find((a) => a.stage === "immediate").retentionDue >
+      Date.now(),
+  );
+  await act(member, "review-start");
+  for (const q of state.practice)
+    await act(member, "practice", {
+      questionId: q.id,
+      answer: bank.find((t) => t.id === q.id).answer,
+      confidence: 80,
+    });
+  await assert.rejects(act(member, "review-complete"), /full/);
+  await service.run(
+    "UPDATE participants SET review_started=? WHERE id=?",
+    Date.now() - 61000,
+    member.participant_id,
+  );
+  await act(member, "review-complete");
+  await assert.rejects(act(member, "start", { stage: "delayed" }), /not due/);
+  await service.run(
+    "UPDATE attempts SET retention_due=? WHERE participant_id=? AND stage=?",
+    Date.now() - 1,
+    member.participant_id,
+    "immediate",
+  );
+  await answer("delayed");
+  const report = await service.state(independentTeacher, fullId);
+  assert.equal(report.metrics.completed, 1);
+  assert.equal(
+    report.metrics.stages.find((s) => s.stage === "delayed").score,
+    100,
+  );
+  assert.ok(
+    (await service.export(independentTeacher, fullId)).includes(
+      "teacher_setup_minutes",
+    ),
+  );
+});
+await test("quick and independent checks require only their own stage", async () => {
+  for (const [checkType, stage] of [
+    ["quick", "baseline"],
+    ["independent", "immediate"],
+  ]) {
+    const id = (
+      await act(independentTeacher, "assign", {
+        classId,
+        name: checkType,
+        objective: "Check quadratic understanding",
+        checkType,
+        questions: template.filter((q) => q.stage === stage),
+        reviewed: true,
+      })
+    ).id;
+    await act(member, "open-check", { sessionId: id });
+    member = await service.one(
+      "SELECT * FROM auth WHERE token=?",
+      member.token,
+    );
+    await assert.rejects(
+      act(member, "start", {
+        stage: stage === "baseline" ? "immediate" : "baseline",
+      }),
+      /not part/,
+    );
+    const r = await act(member, "start", { stage });
+    await act(member, "submit", {
+      stage,
+      answers: r.questions.map((q) => ({
+        id: q.id,
+        answer: template.find((t) => t.id === q.id).answer,
+        confidence: 70,
+        timeMs: 100,
+      })),
+    });
+    assert.equal(
+      (await service.state(independentTeacher, id)).metrics.completed,
+      1,
+    );
+    assert.equal((await service.state(member)).attempts[0].retentionDue, null);
+  }
+});
+await test("new supervised checks preserve teacher windows and feedback withholding", async () => {
+  const id = (
+    await act(independentTeacher, "assign", {
+      classId,
+      name: "Supervised check",
+      objective: "Solve quadratics",
+      checkType: "quick",
+      questions: template.filter((q) => q.stage === "baseline"),
+      reviewed: true,
+      mode: "supervised",
+    })
+  ).id;
+  await act(member, "open-check", { sessionId: id });
+  member = await service.one("SELECT * FROM auth WHERE token=?", member.token);
+  await assert.rejects(act(member, "start", { stage: "baseline" }), /window/);
+  await act(independentTeacher, "window", {
+    sessionId: id,
+    stage: "baseline",
+    minutes: 20,
+  });
+  const r = await act(member, "start", { stage: "baseline" });
+  await act(member, "submit", {
+    stage: "baseline",
+    answers: r.questions.map((q) => ({
+      id: q.id,
+      answer: template.find((t) => t.id === q.id).answer,
+      confidence: 70,
+      timeMs: 100,
+    })),
+  });
+  assert.equal((await service.state(member)).reports[0].withheld, true);
+  await act(independentTeacher, "window", { sessionId: id, stage: "closed" });
+  assert.equal((await service.state(member)).reports[0].score, 100);
+});
+await test("teacher drafts persist privately across sessions and can be cleared", async () => {
+  await act(independentTeacher, "save-check-draft", {
+    draft: { classId, objective: "Saved objective", questions: [] },
+  });
+  assert.equal(
+    JSON.parse((await act(independentTeacher, "templates")).draft).objective,
+    "Saved objective",
+  );
+  assert.equal((await act(other, "templates")).draft, null);
+  await assert.rejects(act(member, "save-check-draft", { draft: {} }), /staff/);
+  await act(independentTeacher, "save-check-draft", { draft: null });
+  assert.equal((await act(independentTeacher, "templates")).draft, null);
+});
+await test("password changes require current password and revoke other sessions", async () => {
+  const old = await act(null, "login", {
+    username: "newteacher@example.test",
+    password: "a-long-test-password",
+  });
+  await assert.rejects(
+    act(independentTeacher, "change-password", {
+      currentPassword: "incorrect-password",
+      password: "new-long-test-password",
+    }),
+    /incorrect/,
+  );
+  await act(independentTeacher, "change-password", {
+    currentPassword: "a-long-test-password",
+    password: "new-long-test-password",
+  });
+  assert.equal(await service.identity(request("lp=" + old.cookie)), null);
+  await assert.rejects(
+    act(null, "login", {
+      username: "newteacher@example.test",
+      password: "a-long-test-password",
+    }),
+    /incorrect/,
+  );
+  assert.ok(
+    (
+      await act(null, "login", {
+        username: "newteacher@example.test",
+        password: "new-long-test-password",
+      })
+    ).cookie,
+  );
+});
+await test("additive migration preserves existing accounts, classes, sessions and responses", () => {
+  const old = new DatabaseSync(":memory:");
+  old.exec(readFileSync("drizzle/0000_loose_baron_strucker.sql", "utf8"));
+  old.exec(
+    "INSERT INTO users(id,username,password,role) VALUES('u','legacy','hash','teacher'); INSERT INTO classes(id,owner,name) VALUES('c','u','Existing class'); INSERT INTO sessions(id,owner,class_id,name,code,code_expires,mode,synthetic,questions,created) VALUES('s','u','c','Existing cycle','ABC',1,'supervised',0,'[]',1); INSERT INTO participants(id,session_id,code,pin_hash,study_group,created) VALUES('p','s','P001','hash','B',1); INSERT INTO attempts(id,participant_id,stage,started,submitted,score,mode,question_ids) VALUES('a','p','baseline',1,2,100,'supervised','[]'); INSERT INTO responses(id,attempt_id,question_id,concept,answer,correct,confidence,time_ms,classification) VALUES('r','a','q','concept','1',1,80,1000,'none');",
+  );
+  old.exec(readFileSync("drizzle/0001_small_sharon_ventura.sql", "utf8"));
+  assert.equal(
+    old.prepare("SELECT workflow FROM sessions WHERE id='s'").get().workflow,
+    "legacy",
+  );
+  assert.equal(
+    old.prepare("SELECT password FROM users WHERE id='u'").get().password,
+    "hash",
+  );
+  assert.equal(
+    old.prepare("SELECT score FROM attempts WHERE id='a'").get().score,
+    100,
+  );
+  assert.equal(
+    old.prepare("SELECT answer FROM responses WHERE id='r'").get().answer,
+    "1",
+  );
+  old.close();
+});
 console.log(
   `\n${passed} tests passed. Database: temporary local SQLite. No real participants used.`,
 );

@@ -169,7 +169,7 @@ export class Service {
   async createSession(who: Row, d: Row) {
     if (who.role !== "teacher") fail("Only teachers can create sessions.", 403);
     const synthetic = who.synthetic ? 1 : d.synthetic === true ? 1 : 0;
-    if (!synthetic && d.schoolApproved !== true)
+    if (!synthetic && !d.checkType && d.schoolApproved !== true)
       fail(
         "School authorization and consent/assent must be confirmed before a real pilot.",
       );
@@ -186,10 +186,11 @@ export class Service {
     } else {
       cid = id();
       await this.run(
-        "INSERT INTO classes(id,owner,name) VALUES(?,?,?)",
+        "INSERT INTO classes(id,owner,name,join_code) VALUES(?,?,?,?)",
         cid,
         who.user_id,
         txt(d.className),
+        token().slice(0, 10).toUpperCase(),
       );
     }
     const sid = id(),
@@ -204,7 +205,7 @@ export class Service {
       now() + 30 * 86400000,
       d.mode === "supervised" ? "supervised" : "unsupervised",
       synthetic,
-      synthetic ? 0 : 1,
+      d.schoolApproved === true ? 1 : 0,
       JSON.stringify(bank),
       int(d.delayDays ?? 7, 1, 30),
       d.shortForm === false ? 0 : 1,
@@ -270,7 +271,7 @@ export class Service {
   }
   async act(req: Request, d: Row, who: Row | null): Promise<Row> {
     const action = txt(d.action, 40);
-    if (["login", "register", "join", "demo"].includes(action))
+    if (["login", "register", "join", "join-class", "demo"].includes(action))
       await this.limit(
         `auth:${req.headers.get("cf-connecting-ip") ?? "local"}`,
         500,
@@ -279,16 +280,31 @@ export class Service {
       const raw = req.headers.get("cookie")?.match(/(?:^|;\s*)lp=([^;]+)/)?.[1];
       if (raw)
         await this.run("DELETE FROM auth WHERE token=?", await hash(raw));
-      const backup = req.headers.get("cookie")?.match(/(?:^|;\s*)lp_demo_staff=([^;]+)/)?.[1];
-      if (backup) await this.run("DELETE FROM auth WHERE token=?", await hash(backup));
+      const backup = req.headers
+        .get("cookie")
+        ?.match(/(?:^|;\s*)lp_demo_staff=([^;]+)/)?.[1];
+      if (backup)
+        await this.run("DELETE FROM auth WHERE token=?", await hash(backup));
       return { logout: true };
     }
     if (action === "register") {
-      if (!this.config.STAFF_INVITE || d.invite !== this.config.STAFF_INVITE)
-        fail("A valid school staff invitation is required.", 403);
-      const username = txt(d.username, 40).toLowerCase();
-      if (!/^[a-z0-9_-]{3,40}$/.test(username))
-        fail("Use 3–40 letters, numbers, underscores or hyphens.");
+      const invited =
+        !!this.config.STAFF_INVITE && d.invite === this.config.STAFF_INVITE;
+      if (
+        (d.invite && !invited) ||
+        (d.role &&
+          d.role !== "teacher" &&
+          !(d.role === "researcher" && invited))
+      )
+        fail("A valid staff invitation is required for research access.", 403);
+      const username = txt(d.username, 254).toLowerCase();
+      if (
+        !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(username) &&
+        !(invited && /^[a-z0-9_-]{3,40}$/.test(username))
+      )
+        fail(
+          "Enter your email address. Existing invited usernames can still sign in.",
+        );
       const pass = txt(d.password, 200);
       if (pass.length < 12) fail("Use a password of at least 12 characters.");
       if (await this.one("SELECT id FROM users WHERE username=?", username))
@@ -304,7 +320,7 @@ export class Service {
       return { cookie: await this.cookie(uid, null) };
     }
     if (action === "login") {
-      const username = txt(d.username, 40).toLowerCase();
+      const username = txt(d.username, 254).toLowerCase();
       await this.limit(`user:${username}`, 10);
       const u = await this.one(
         "SELECT * FROM users WHERE username=? AND synthetic=0",
@@ -360,6 +376,241 @@ export class Service {
       if (!s.synthetic && !s.school_approved)
         fail("This pilot has not been authorized.", 403);
       return { cookie: await this.cookie(null, p.id) };
+    }
+    if (
+      [
+        "create-class",
+        "rename-class",
+        "rotate-class",
+        "templates",
+        "assign",
+      ].includes(action)
+    ) {
+      await this.staff(who);
+      if (who!.role !== "teacher")
+        fail("Only teachers can manage classes.", 403);
+      if (action === "templates")
+        return {
+          draft:
+            (
+              await this.one(
+                "SELECT draft FROM teacher_drafts WHERE user_id=?",
+                who!.user_id,
+              )
+            )?.draft ?? null,
+          questions: bank,
+          concepts: [...new Set(bank.map((q) => q.concept))],
+        };
+      if (action === "create-class") {
+        const cid = id();
+        await this.run(
+          "INSERT INTO classes(id,owner,name,join_code) VALUES(?,?,?,?)",
+          cid,
+          who!.user_id,
+          txt(d.name),
+          token().slice(0, 10).toUpperCase(),
+        );
+        return { id: cid };
+      }
+      const c = await this.one(
+        "SELECT * FROM classes WHERE id=? AND owner=?",
+        txt(d.classId),
+        who!.user_id,
+      );
+      if (!c) fail("Class access denied.", 403);
+      if (action === "rename-class") {
+        await this.run(
+          "UPDATE classes SET name=? WHERE id=?",
+          txt(d.name),
+          c.id,
+        );
+        return {};
+      }
+      if (action === "rotate-class") {
+        await this.run(
+          "UPDATE classes SET join_code=? WHERE id=?",
+          token().slice(0, 10).toUpperCase(),
+          c.id,
+        );
+        return {};
+      }
+      if (!["quick", "independent", "full"].includes(d.checkType))
+        fail("Choose a check type.");
+      if (d.reviewed !== true)
+        fail("Review the questions and scoring before assigning.");
+      const { validateQuestions } = await import("./question-validation");
+      let qs: Question[];
+      try {
+        qs = validateQuestions(d.questions, d.checkType);
+      } catch (e) {
+        fail((e as Error).message);
+      }
+      const due = d.dueAt ? int(d.dueAt, now(), now() + 365 * 86400000) : null;
+      const minutes = int(d.timeLimit ?? 20, 5, 120);
+      const setup = int(d.setupMs ?? 0, 0, 86400000) / 60000;
+      const objective = txt(d.objective, 500);
+      const sid = await this.createSession(who!, {
+        ...d,
+        shortForm: false,
+        name: txt(d.name),
+        reviewMinutes: d.reviewMinutes ?? 5,
+      });
+      await this.run(
+        "UPDATE sessions SET check_type=?,workflow=?,objective=?,due_at=?,time_limit=?,resources=?,questions=?,approved=1,setup_minutes=? WHERE id=?",
+        d.checkType,
+        d.mode === "supervised" ? "guided" : "self-paced",
+        objective,
+        due,
+        minutes,
+        txt(
+          d.resources ||
+            "No outside help during checks; learning resources allowed between checks.",
+          500,
+        ),
+        JSON.stringify(qs!),
+        setup,
+        sid,
+      );
+      return { id: sid, classCode: c.join_code };
+    }
+    if (action === "save-check-draft") {
+      await this.staff(who);
+      if (who!.role !== "teacher") fail("Teacher account required.", 403);
+      if (d.draft === null) {
+        await this.run(
+          "DELETE FROM teacher_drafts WHERE user_id=?",
+          who!.user_id,
+        );
+        return {};
+      }
+      if (
+        !d.draft ||
+        typeof d.draft !== "object" ||
+        Array.isArray(d.draft) ||
+        JSON.stringify(d.draft).length > 50000
+      )
+        fail("Invalid check draft.");
+      await this.run(
+        "INSERT INTO teacher_drafts(user_id,draft,updated) VALUES(?,?,?) ON CONFLICT(user_id) DO UPDATE SET draft=excluded.draft,updated=excluded.updated",
+        who!.user_id,
+        JSON.stringify(d.draft),
+        now(),
+      );
+      return { saved: true };
+    }
+    if (action === "change-password") {
+      await this.staff(who);
+      if (who!.synthetic) fail("Demo passwords cannot be changed.");
+      const u = await this.one("SELECT * FROM users WHERE id=?", who!.user_id);
+      await this.limit(`password:${u!.id}`, 10);
+      if (
+        (await password(
+          txt(d.currentPassword, 200),
+          u!.password.split(":")[0],
+        )) !== u!.password
+      )
+        fail("Current password is incorrect.", 401);
+      const next = txt(d.password, 200);
+      if (next.length < 12) fail("Use a password of at least 12 characters.");
+      await this.db.batch([
+        this.db
+          .prepare("UPDATE users SET password=? WHERE id=?")
+          .bind(await password(next), u!.id),
+        this.db
+          .prepare("DELETE FROM auth WHERE user_id=? AND token!=?")
+          .bind(u!.id, who!.token),
+      ]);
+      return { saved: true };
+    }
+    if (action === "join-class") {
+      const c = await this.one(
+        "SELECT * FROM classes WHERE join_code=?",
+        txt(d.code, 20).toUpperCase(),
+      );
+      if (!c) fail("Class code not found.");
+      const alias = txt(d.alias, 30).toUpperCase();
+      if (!/^[A-Z0-9_-]{3,30}$/.test(alias))
+        fail(
+          "Use 3–30 letters, numbers, underscores or hyphens for your learning name.",
+        );
+      const secret = txt(d.password, 200);
+      if (secret.length < 12)
+        fail("Use a private password of at least 12 characters.");
+      let member = await this.one(
+        "SELECT * FROM class_members WHERE class_id=? AND alias=?",
+        c.id,
+        alias,
+      );
+      if (member) {
+        await this.limit(`member:${member.id}`, 10);
+        if (
+          (await password(secret, member.password.split(":")[0])) !==
+          member.password
+        )
+          fail("Learning name or password is incorrect.", 401);
+      } else {
+        if (d.newMember !== true)
+          fail("Learning name not found. Choose Join for the first time.");
+        const mid = id();
+        await this.run(
+          "INSERT INTO class_members(id,class_id,alias,password,created) VALUES(?,?,?,?,?)",
+          mid,
+          c.id,
+          alias,
+          await password(secret),
+          now(),
+        );
+        member = { id: mid };
+      }
+      const raw = await this.cookie(null, null);
+      await this.run(
+        "UPDATE auth SET member_id=? WHERE token=?",
+        member.id,
+        await hash(raw),
+      );
+      return { cookie: raw };
+    }
+    if (action === "open-check") {
+      if (!who?.member_id) fail("Join your class first.", 401);
+      const member = await this.one(
+        "SELECT * FROM class_members WHERE id=?",
+        who.member_id,
+      );
+      const check = await this.one(
+        "SELECT * FROM sessions WHERE id=? AND class_id=? AND workflow!='legacy'",
+        txt(d.sessionId),
+        member!.class_id,
+      );
+      if (!check) fail("Check access denied.", 403);
+      let p = await this.one(
+        "SELECT * FROM participants WHERE session_id=? AND member_id=?",
+        check.id,
+        member!.id,
+      );
+      if (!p) {
+        const pid = id();
+        await this.run(
+          "INSERT OR IGNORE INTO participants(id,session_id,code,pin_hash,study_group,created,member_id) VALUES(?,?,?,?,?,?,?)",
+          pid,
+          check.id,
+          member!.alias,
+          await hash(token()),
+          "B",
+          now(),
+          member!.id,
+        );
+        p = await this.one(
+          "SELECT * FROM participants WHERE session_id=? AND member_id=?",
+          check.id,
+          member!.id,
+        );
+      }
+      await this.run(
+        "UPDATE auth SET participant_id=? WHERE token=?",
+        p!.id,
+        who.token,
+      );
+      return {};
     }
     if (action === "create") {
       await this.staff(who);
@@ -521,7 +772,7 @@ export class Service {
       if (action === "grant") {
         const u = await this.one(
           "SELECT * FROM users WHERE username=? AND role=? AND synthetic=0",
-          txt(d.username, 40).toLowerCase(),
+          txt(d.username, 254).toLowerCase(),
           "researcher",
         );
         if (!u) fail("An authorized researcher account is required.");
@@ -580,11 +831,46 @@ export class Service {
       }
     }
     const { p, s } = await this.student(who);
+    if (action === "save-draft") {
+      const a = await this.one(
+        "SELECT * FROM attempts WHERE participant_id=? AND stage=?",
+        p.id,
+        d.stage,
+      );
+      if (!a || a.submitted) fail("There is no open attempt.");
+      if (
+        !d.answers ||
+        typeof d.answers !== "object" ||
+        Array.isArray(d.answers) ||
+        JSON.stringify(d.answers).length > 20000
+      )
+        fail("Invalid draft.");
+      const draft: Row = {};
+      for (const q of this.questions(s, d.stage)) {
+        const r = d.answers[q.id];
+        if (!r) continue;
+        draft[q.id] = {
+          answer: typeof r.answer === "string" ? r.answer.slice(0, 200) : "",
+          confidence:
+            typeof r.confidence === "number" ? int(r.confidence, 0, 100) : null,
+          timeMs: int(r.timeMs ?? 0, 0, 7200000),
+        };
+      }
+      await this.run(
+        "UPDATE attempts SET draft=? WHERE id=? AND submitted IS NULL",
+        JSON.stringify(draft),
+        a.id,
+      );
+      return { saved: true };
+    }
     if (action === "start") {
       const stage = d.stage;
       if (!["baseline", "immediate", "delayed"].includes(stage))
         fail("Invalid assessment stage.");
-      if (s.stage !== stage || s.window_ends < now())
+      if (
+        s.workflow !== "self-paced" &&
+        (s.stage !== stage || s.window_ends < now())
+      )
         fail("Your teacher has not opened this assessment window.");
       if (!s.approved) fail("Questions are awaiting teacher approval.");
       const old = await this.one(
@@ -593,7 +879,17 @@ export class Service {
         stage,
       );
       if (old?.submitted) fail("You have already submitted this assessment.");
-      if (stage !== "baseline") {
+      if (
+        !(
+          s.check_type === "quick"
+            ? ["baseline"]
+            : s.check_type === "independent"
+              ? ["immediate"]
+              : ["baseline", "immediate", "delayed"]
+        ).includes(stage)
+      )
+        fail("This stage is not part of your check.");
+      if (stage !== "baseline" && s.check_type !== "independent") {
         const previous = await this.one(
           "SELECT * FROM attempts WHERE participant_id=? AND stage=? AND submitted IS NOT NULL",
           p.id,
@@ -602,6 +898,12 @@ export class Service {
         if (!previous) fail("Complete the previous assessment first.");
         if (stage === "immediate" && !p.learning_started)
           fail("Open the guided learning material first.");
+        if (
+          stage === "delayed" &&
+          s.workflow !== "legacy" &&
+          !p.review_completed
+        )
+          fail("Complete your targeted review first.");
         if (stage === "delayed" && previous.retention_due > now())
           fail("Your retention check is not due yet.");
       }
@@ -619,7 +921,11 @@ export class Service {
       return {
         questions: qs.map(publicQuestion),
         stage,
-        windowEnds: s.window_ends,
+        draft: old?.draft ? JSON.parse(old.draft) : {},
+        windowEnds:
+          s.workflow === "self-paced"
+            ? (old?.started ?? now()) + s.time_limit * 60000
+            : s.window_ends,
       };
     }
     if (action === "submit") {
@@ -630,7 +936,11 @@ export class Service {
       );
       if (!a || a.submitted)
         fail("Assessment not started or already submitted.");
-      if (s.stage !== d.stage || now() > s.window_ends)
+      if (
+        s.workflow === "self-paced"
+          ? now() > a.started + s.time_limit * 60000
+          : s.stage !== d.stage || now() > s.window_ends
+      )
         fail(
           "This assessment window is closed. Your answers were not submitted.",
         );
@@ -659,7 +969,9 @@ export class Service {
           .bind(
             stamp,
             pct(rows),
-            d.stage === "immediate" ? stamp + s.delay_days * 86400000 : null,
+            d.stage === "immediate" && s.check_type !== "independent"
+              ? stamp + s.delay_days * 86400000
+              : null,
             a.id,
           ),
         ...rows.map((r) =>
@@ -701,7 +1013,10 @@ export class Service {
     }
     if (action === "practice") {
       if (!p.review_started) fail("Start the review timer first.");
-      if (!JSON.parse(s.release).includes("immediate"))
+      if (
+        s.workflow !== "self-paced" &&
+        !JSON.parse(s.release).includes("immediate")
+      )
         fail("Practice opens after the verification window is closed.");
       if (p.study_group !== "B")
         fail("Your study condition uses general review.");
@@ -735,7 +1050,8 @@ export class Service {
     }
     if (action === "review-start") {
       if (
-        !JSON.parse(s.release).includes("immediate") ||
+        (s.workflow !== "self-paced" &&
+          !JSON.parse(s.release).includes("immediate")) ||
         !(await this.one(
           "SELECT id FROM attempts WHERE participant_id=? AND stage=? AND submitted IS NOT NULL",
           p.id,
@@ -753,7 +1069,10 @@ export class Service {
       return {};
     }
     if (action === "review-complete") {
-      if (!JSON.parse(s.release).includes("immediate"))
+      if (
+        s.workflow !== "self-paced" &&
+        !JSON.parse(s.release).includes("immediate")
+      )
         fail("Wait for your teacher to close verification.");
       if (
         !p.review_started ||
@@ -793,15 +1112,40 @@ export class Service {
     fail("Unknown action.", 404);
   }
   async state(who: Row | null, sid?: string): Promise<Row> {
-    if (!who)
-      return { user: null, registrationEnabled: !!this.config.STAFF_INVITE };
+    if (!who) return { user: null, registrationEnabled: true };
+    let membership: Row = {};
+    if (who.member_id) {
+      const c = await this.one(
+        "SELECT c.*,m.alias FROM class_members m JOIN classes c ON c.id=m.class_id WHERE m.id=?",
+        who.member_id,
+      );
+      if (!c) fail("Class membership not found.", 401);
+      membership = {
+        className: c.name,
+        assignments: await this.all(
+          "SELECT s.id,s.name,s.check_type,s.objective,s.due_at,s.mode,s.time_limit FROM sessions s WHERE class_id=? AND workflow!='legacy' ORDER BY created DESC",
+          c.id,
+        ),
+      };
+      if (!who.participant_id)
+        return {
+          ...membership,
+          user: { role: "student", name: c.alias },
+          session: null,
+          attempts: [],
+          reports: [],
+        };
+    }
     if (who.participant_id) {
       const { p, s } = await this.student(who),
         as = await this.all(
           "SELECT * FROM attempts WHERE participant_id=?",
           p.id,
         ),
-        released = JSON.parse(s.release);
+        released =
+          s.workflow === "self-paced"
+            ? as.filter((a) => a.submitted).map((a) => a.stage)
+            : JSON.parse(s.release);
       const reports = [];
       for (const a of as) {
         if (!a.submitted) continue;
@@ -837,15 +1181,22 @@ export class Service {
         p.id,
       );
       return {
+        ...membership,
         user: { role: "student", name: p.code, synthetic: s.synthetic },
         participant: {
           code: p.code,
           group: p.study_group,
+          learningStarted: p.learning_started,
           reviewStarted: p.review_started,
           reviewCompleted: p.review_completed,
         },
         session: {
           id: s.id,
+          checkType: s.check_type,
+          workflow: s.workflow,
+          dueAt: s.due_at,
+          timeLimit: s.time_limit,
+          resources: s.resources,
           name: s.name,
           mode: s.mode,
           stage: s.stage,
@@ -872,15 +1223,30 @@ export class Service {
       };
     }
     const sessions = await this.all(
-      "SELECT DISTINCT s.id,s.name,s.class_id,c.name AS class_name,s.synthetic,s.stage,s.mode,s.created,s.owner,(SELECT COUNT(*) FROM participants p WHERE p.session_id=s.id) AS participants FROM sessions s JOIN classes c ON c.id=s.class_id LEFT JOIN grants g ON g.session_id=s.id WHERE s.owner=? OR g.user_id=? ORDER BY s.created DESC",
+      "SELECT DISTINCT s.id,s.name,s.class_id,c.name AS class_name,s.synthetic,s.stage,s.mode,s.created,s.owner,s.check_type,s.due_at,(SELECT COUNT(*) FROM participants p WHERE p.session_id=s.id) AS participants FROM sessions s JOIN classes c ON c.id=s.class_id LEFT JOIN grants g ON g.session_id=s.id WHERE s.owner=? OR g.user_id=? ORDER BY s.created DESC",
       who.user_id,
       who.user_id,
     );
+    const overview =
+      who.role === "teacher"
+        ? await this.one(
+            `SELECT
+      (SELECT COUNT(DISTINCT a.participant_id) FROM responses r JOIN attempts a ON a.id=r.attempt_id JOIN participants p ON p.id=a.participant_id JOIN sessions s ON s.id=p.session_id WHERE s.owner=? AND a.stage='immediate' AND r.correct=0) AS needsPractice,
+      (SELECT COUNT(*) FROM attempts a JOIN participants p ON p.id=a.participant_id JOIN sessions s ON s.id=p.session_id WHERE s.owner=? AND a.stage='immediate' AND a.retention_due IS NOT NULL AND NOT EXISTS(SELECT 1 FROM attempts d WHERE d.participant_id=p.id AND d.stage='delayed' AND d.submitted IS NOT NULL)) AS upcomingRetention`,
+            who.user_id,
+            who.user_id,
+          )
+        : null;
     const base = {
+      overview,
       user: { role: who.role, name: who.username, synthetic: who.synthetic },
       sessions,
+      members: await this.all(
+        "SELECT m.id,m.class_id,m.alias,m.created FROM class_members m JOIN classes c ON c.id=m.class_id WHERE c.owner=?",
+        who.user_id,
+      ),
       classes: await this.all(
-        "SELECT * FROM classes WHERE owner=?",
+        "SELECT c.*, (SELECT COUNT(*) FROM class_members m WHERE m.class_id=c.id) AS members FROM classes c WHERE owner=?",
         who.user_id,
       ),
     };
@@ -936,7 +1302,12 @@ export class Service {
       misconceptions[r.misconception] =
         (misconceptions[r.misconception] ?? 0) + 1;
     const completed = ps.filter((p) =>
-      ["baseline", "immediate", "delayed"].every((stage) =>
+      (s.check_type === "quick"
+        ? ["baseline"]
+        : s.check_type === "independent"
+          ? ["immediate"]
+          : ["baseline", "immediate", "delayed"]
+      ).every((stage) =>
         as.some(
           (a) => a.participant_id === p.id && a.stage === stage && a.submitted,
         ),
@@ -1015,7 +1386,11 @@ export class Service {
         "SELECT * FROM practice WHERE participant_id=?",
         p.id,
       );
-      for (const stage of ["baseline", "immediate", "delayed"]) {
+      for (const stage of s.check_type === "quick"
+        ? ["baseline"]
+        : s.check_type === "independent"
+          ? ["immediate"]
+          : ["baseline", "immediate", "delayed"]) {
         const a = as.find((a) => a.stage === stage);
         let rs = a
           ? await this.all("SELECT * FROM responses WHERE attempt_id=?", a.id)
@@ -1023,9 +1398,16 @@ export class Service {
         if (!rs.length) rs = [{}];
         for (const r of rs)
           out.push({
-            data_type: s.synthetic ? "synthetic" : "pilot",
+            data_type: s.synthetic
+              ? "synthetic"
+              : s.school_approved
+                ? "pilot"
+                : "classroom",
             session_id: s.id,
             session_name: s.name,
+            check_type: s.check_type,
+            learning_objective: s.objective,
+            allowed_resources: s.resources,
             class_name: (s as Row).class_name,
             participant_code: p.code,
             study_group: p.study_group,

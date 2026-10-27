@@ -1,4 +1,5 @@
 "use client";
+import { useId, cloneElement, isValidElement, type ReactElement } from "react";
 import {
   ArrowRight,
   ArrowUpRight,
@@ -46,10 +47,15 @@ export function Field({
   label: string;
   children: React.ReactNode;
 }) {
+  const labelId = useId();
   return (
     <label className="field">
-      <span>{label}</span>
-      {children}
+      <span id={labelId}>{label}</span>
+      {isValidElement(children)
+        ? cloneElement(children as ReactElement<Record<string, unknown>>, {
+            "aria-labelledby": labelId,
+          })
+        : children}
     </label>
   );
 }
@@ -134,7 +140,9 @@ export function ParticipantTable({
             <th>Verification</th>
             <th>Retention</th>
             <th>Review</th>
-            <th />
+            <th>
+              <span className="sr-only">Actions</span>
+            </th>
           </tr>
         </thead>
         <tbody>
@@ -232,12 +240,15 @@ export function Landing({
               See what students know, close the gaps, and check what stays.
             </p>
             <div className="hero-buttons">
-              <button className="button" onClick={demo} disabled={busy}>
-                {busy ? "Preparing your workspace…" : "Explore the live demo"}{" "}
-                <ArrowRight size={17} />
+              <button className="button" onClick={() => go("register")}>
+                Create teacher account <ArrowRight size={17} />
               </button>
-              <button className="button secondary" onClick={() => go("join")}>
-                Join a session
+              <button
+                className="button secondary"
+                onClick={demo}
+                disabled={busy}
+              >
+                {busy ? "Preparing your workspace…" : "Explore Demo"}
               </button>
             </div>
             <div className="hero-note">

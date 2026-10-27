@@ -16,12 +16,14 @@ export const auth = sqliteTable("auth", {
   token: text("token").primaryKey(),
   userId: text("user_id"),
   participantId: text("participant_id"),
+  memberId: text("member_id"),
   expires: integer("expires").notNull(),
 });
 export const classes = sqliteTable("classes", {
   id: text("id").primaryKey(),
   owner: text("owner").notNull(),
   name: text("name").notNull(),
+  joinCode: text("join_code").unique(),
 });
 export const sessions = sqliteTable("sessions", {
   id: text("id").primaryKey(),
@@ -42,6 +44,12 @@ export const sessions = sqliteTable("sessions", {
   shortForm: integer("short_form").notNull().default(1),
   reviewMinutes: integer("review_minutes").notNull().default(5),
   created: integer("created").notNull(),
+  checkType: text("check_type").notNull().default("full"),
+  workflow: text("workflow").notNull().default("legacy"),
+  objective: text("objective").notNull().default(""),
+  dueAt: integer("due_at"),
+  timeLimit: integer("time_limit").notNull().default(20),
+  resources: text("resources").notNull().default("Teacher-defined conditions"),
   setupMinutes: real("setup_minutes"),
   interpretMinutes: real("interpret_minutes"),
   teacherRating: integer("teacher_rating"),
@@ -61,6 +69,7 @@ export const participants = sqliteTable(
     id: text("id").primaryKey(),
     sessionId: text("session_id").notNull(),
     code: text("code").notNull(),
+    memberId: text("member_id"),
     pinHash: text("pin_hash").notNull(),
     group: text("study_group").notNull(),
     created: integer("created").notNull(),
@@ -69,7 +78,10 @@ export const participants = sqliteTable(
     reviewCompleted: integer("review_completed"),
     dropout: integer("dropout").notNull().default(0),
   },
-  (t) => [uniqueIndex("participant_code").on(t.sessionId, t.code)],
+  (t) => [
+    uniqueIndex("participant_code").on(t.sessionId, t.code),
+    uniqueIndex("participant_member").on(t.sessionId, t.memberId),
+  ],
 );
 export const attempts = sqliteTable(
   "attempts",
@@ -82,6 +94,7 @@ export const attempts = sqliteTable(
     score: real("score"),
     mode: text("mode").notNull(),
     questionIds: text("question_ids").notNull(),
+    draft: text("draft").notNull().default("{}"),
     retentionDue: integer("retention_due"),
   },
   (t) => [uniqueIndex("attempt_unique").on(t.participantId, t.stage)],
@@ -121,4 +134,22 @@ export const limits = sqliteTable("limits", {
   key: text("key").primaryKey(),
   count: integer("count").notNull(),
   expires: integer("expires").notNull(),
+});
+
+export const classMembers = sqliteTable(
+  "class_members",
+  {
+    id: text("id").primaryKey(),
+    classId: text("class_id").notNull(),
+    alias: text("alias").notNull(),
+    password: text("password").notNull(),
+    created: integer("created").notNull(),
+  },
+  (t) => [uniqueIndex("class_alias").on(t.classId, t.alias)],
+);
+
+export const teacherDrafts = sqliteTable("teacher_drafts", {
+  userId: text("user_id").primaryKey(),
+  draft: text("draft").notNull(),
+  updated: integer("updated").notNull(),
 });

@@ -7,11 +7,11 @@
 - Keep the mapping between participant codes and student names offline with the teacher. Do not put student names, emails, AI chat histories, or identifiable free text into this app.
 - Approve the curriculum questions, explanations, answer keys, conceptual tags, and form length. Have a second subject teacher review where feasible. Do not describe generated explanations as verified until that review occurs.
 - Decide the sampling frame, eligibility, study group allocation, outcome measures, review time, supervision, delayed interval, missing-data plan, and analysis plan before collecting outcomes. Document approval for random allocation if used.
-- Register invited staff accounts; only the owning teacher can share a session with a researcher. Store exports in restricted school-approved storage. Set a deletion date and a backup-retention policy.
+- Teachers may self-register with email; researcher accounts require a staff invitation. only the owning teacher can share a session with a researcher. Store exports in restricted school-approved storage. Set a deletion date and a backup-retention policy.
 
 ## Assessment protocol
 
-1. Teacher creates a class/session, chooses supervised verification or unsupervised self-check, delay (default 7 days), review time (default 5 minutes), and short/full form. Real sessions require a school-authorization attestation.
+1. Teacher creates a class/session, chooses supervised verification or unsupervised self-check, delay (default 7 days), review time (default 5 minutes), and short/full form. Legacy research sessions require a school-authorization attestation. New classroom checks use the Create Check wizard without an organization gate; this does not substitute for required consent or research approval.
 2. Teacher reviews questions and approves the set. Generate pseudonymous participant IDs and private access keys. Give each learner only their own key plus the session code. Never project the private roster.
 3. Open baseline for 20 minutes. Students complete the 5-item form in a target of 3–5 minutes (10-item form may take 8–10). Confidence follows each answer, from 0–100. No hints or answer reveal during the window. Record actual classroom procedures; browser controls cannot prove independence.
 4. Close baseline, releasing feedback. Give both groups comparable study time and approved study resources. Students may use the guided learning module or normal approved AI tools. No private AI chats are requested.
