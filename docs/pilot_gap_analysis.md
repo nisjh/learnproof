@@ -17,3 +17,7 @@ The existing October release is retained. React/TypeScript frontend runs on Verc
 | Tests | 29 service tests, 7 HTTP checks, 5 gateway tests and browser workflow | Add T1–T10 and reproducible pilot browser journey |
 
 No existing checks or migrations will be removed. New pilot tables and a new workflow discriminator isolate the feature from legacy stage controls. No LLM integration is required. Existing Sites connector is unavailable at audit time; deployment must not put a new frontend against an unchanged backend. Local builds, migrations and verification proceed independently of that limitation.
+
+## Classroom clarification implementation
+
+The adaptive workflow is the classroom product. The two simulated learners are fixtures enrolled through normal class actions. Added Core/Transfer selection, constrained numeric authoring, server-generated keys, preview approval, persisted published question snapshots and misconception-specific reassessment sets. Ordinary teacher/student browser verification now complements fixture convenience and legacy regression checks. Deployment and hosted verification are still blocked; see acceptance results.

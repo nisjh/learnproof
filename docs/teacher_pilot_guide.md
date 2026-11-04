@@ -2,22 +2,23 @@
 
 Use synthetic data until institutional permission, privacy arrangements and an appropriate pilot protocol are in place. Software controls do not provide those approvals.
 
-## Ten-minute synthetic walkthrough
+## Create and administer a classroom assessment
 
-1. Open LearnProof and choose **Explore Demo**. This creates an isolated synthetic teacher and class without an invitation.
-2. In **Pilot / Demo**, upload a plain lesson PDF (up to 256 KiB). Inspect extracted text, edit objectives and check supported concept mappings. If extraction fails, enter objectives manually. Approve the material.
-3. Choose the synthetic class, title and approved material. Review the authored item set and expected answers. Confirm classroom suitability, then **Approve and assign pilot**.
-4. Choose **Create two synthetic learner traces**. This executes the normal policy and stores response-driven paths. These are simulated histories, not experimental findings.
-5. In **Learning Evidence**, compare the two 75% diagnostic scores, different first practice explanations, stage accuracy/confidence and priority reassessment. Open the evidence/probe/decision trace.
-6. Open each learner with **Open as P001/P002** and return using **Return to teacher**. For a fresh hands-on run, delete one synthetic learner's pilot evidence with the explicit DELETE confirmation, then open that learner again. Answer, request a practice hint, revise and reflect. Only first responses count for diagnosis/reassessment.
-7. Expand a hypothesis, choose approve/reject/override, enter an observed reason and save. Inspect the dated review history. Rejected hypotheses can still receive general curriculum coverage.
-8. Create an evaluation cohort. Import the documented CSV format. Choose `learnproof_adaptive` or `google_forms_teacher_feedback`; use external pseudonymous study codes. Blank scores stay missing.
-9. Export evaluation data or response evidence. Synthetic cohorts/assignments export headers only unless you explicitly opt in. Never relabel these rows as real evidence.
-10. Record a walkthrough task, completion, optional time/confusion/comment/suggestion. External comments export only when consent was explicitly checked.
+1. Register a teacher account. Under **Classes**, create a class and copy its joining code/link.
+2. Open **Materials**, upload a plain lesson PDF (up to 256 KiB), inspect extracted text or enter objectives manually, review supported concepts, and approve it.
+3. Under **Assignments**, select your class, title and approved material. Choose **Core**, **Transfer**, or **Author supported questions**. Authoring adjusts eleven supported numeric question slots; the system generates and verifies their answer keys. It does not support arbitrary unverified question formats.
+4. Select **Preview questions for approval**. Review all prompts, answers and explanations. Editing a parameter clears approval. Confirm suitability, then **Publish assessment**. The published question bank is fixed for every student receiving that assessment.
+5. Students join using the class code, a learning name and private password. They open the assessment in **My Learning**, enter answers, confidence and optional reasoning, then complete probes, targeted practice and independent reassessment. Returning students uncheck **Join for the first time** and sign back in with the same credentials.
+6. In **Learning Evidence**, select the assessment and inspect scores, uncertainty, evidence/probe/decision traces, confidence, hint usage, revisions and reflections. Review, reject or override a hypothesis with an observed reason. Completion reflects only the assigned reassessment criteria.
+7. Export response evidence. Under **Pilot / Demo**, create an evaluation cohort and import independently scored baseline/post/delayed results using the documented format. Synthetic data is excluded by default. Optional walkthrough comments export only with explicit consent.
 
-## Classroom setup after approval
+Keep student identity mappings outside LearnProof under school control. No student email is needed.
 
-Register a teacher account, create a class under **Classes**, then create the reviewed pilot under **Assignments**. Students join through the class link/code using a pseudonymous learning name and password, and open the assignment. Keep any identity mapping outside LearnProof under school control. No student email is needed.
+## Validate the same workflow with controlled students
+
+Use the ordinary teacher workflow above and mark the assessment as containing only synthetic validation learners. Enroll two separate learning names in the same class and open the same published assessment. Controlled answers can give both 75% while one exhibits repeated factor-sign errors and the other repeated zero-product errors. Observe different confirmatory probes, first-priority practice, two-item reassessment sets and evidence-based recommendations. Correct, incomplete and ambiguous answers must also be checked. `tests/browser-classroom.mjs` automates this journey through normal accounts; it does not bypass enrollment or inject personalized decisions.
+
+**Explore Demo** is an optional fixture convenience. Its two synthetic learner traces also use the ordinary enrollment, assessment and adaptive engine. It is not a separate product or diagnosis system. Synthetic histories are validation evidence, not educational impact results.
 
 For supervised reassessment, enforce independent-work conditions yourself. Selecting supervised is an attestation, not proctoring. Unsupervised results must remain labeled accordingly. Ask students to avoid personal information in reasoning/reflection fields.
 

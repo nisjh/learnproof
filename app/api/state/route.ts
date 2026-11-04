@@ -1,3 +1,4 @@
+import { POLICY_VERSION } from "../../../lib/pilot/policy";
 import { env } from "cloudflare:workers";
 import { Service, HttpError } from "../../../lib/service";
 export const dynamic = "force-dynamic";
@@ -7,10 +8,16 @@ export async function GET(req: Request) {
       STAFF_INVITE: (env as any).STAFF_INVITE,
     });
     return Response.json(
-      await s.state(
-        await s.identity(req),
-        new URL(req.url).searchParams.get("session") ?? undefined,
-      ),
+      {
+        ...(await s.state(
+          await s.identity(req),
+          new URL(req.url).searchParams.get("session") ?? undefined,
+        )),
+        assessmentVersion: POLICY_VERSION,
+        demoReturnAvailable: /(?:^|;\s*)lp_demo_staff=/.test(
+          req.headers.get("cookie") ?? "",
+        ),
+      },
       { headers: { "Cache-Control": "no-store" } },
     );
   } catch (e) {

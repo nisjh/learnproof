@@ -66,7 +66,7 @@ export const misconceptions: Misconception[] = [
     exit: "Two different zero-product/substitution reassessments correct without hints; retain assessment conditions.",
   },
 ];
-const factor = (
+export const factor = (
   id: string,
   phase: DiagnosticItem["phase"],
   a: number,
@@ -93,7 +93,7 @@ const factor = (
     sourceRef: "LearnProof reviewed monic quadratic template v1",
   };
 };
-const roots = (
+export const roots = (
   id: string,
   phase: DiagnosticItem["phase"],
   a: number,
@@ -258,7 +258,7 @@ export const interventions: Intervention[] = [
       "Revisit zero-product reasoning; ask which factor becomes zero for each root.",
   },
 ];
-export const itemById = (id: string) => items.find((q) => q.id === id)!;
+export const itemById = (id: string, bank: DiagnosticItem[] = items) => bank.find((q) => q.id === id)!;
 export const publicItem = (q: DiagnosticItem) => ({
   id: q.id,
   phase: q.phase,
@@ -267,4 +267,5 @@ export const publicItem = (q: DiagnosticItem) => ({
   kind: q.kind,
   options: q.options,
   sourceRef: q.sourceRef,
+  hintCount: q.phase === "practice" ? q.hints.length : 0,
 });

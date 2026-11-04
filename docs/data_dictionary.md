@@ -38,7 +38,7 @@ Times are server UTC epoch milliseconds internally, ISO dates/times in exports w
 | mastery | Correct/required distinct unseen responses, status and conditions caveat |
 | teacher review | Reviewer ID, hypothesis, action, observed reason and timestamp |
 | reassessment_conditions | supervised or unsupervised; staff-declared conditions |
-| policy_version | pilot-2027.1 |
+| policy_version | classroom-2027.2; older assignments retain pilot-2027.1 |
 | created_at / synthetic | Response time and demonstration flag |
 
 The compact evidence CSV excludes reasoning, reflection and review comments to reduce accidental personal-data disclosure. Detailed authorized traces retain them. It is observational process evidence, not an independent outcome dataset.
@@ -48,3 +48,5 @@ The compact evidence CSV excludes reasoning, reflection and review comments to r
 Materials retain owner, filename, original base64, byte size, extracted text/status, approved objective/concepts, timestamps and expiry. Assignments retain material ID, approved objective/concepts and policy version. Items retain authored `sourceRef`; PDF association is contextual, not generated provenance.
 
 Walkthrough export fields: task, completed, duration_ms (optional staff estimate), confusion, comment, suggestion, version, date, external_consent. External export filters to explicit consent. Audit stores owner, entity, action and timestamp without raw answers/comments. Deletion keeps minimal audit records but removes selected active pilot content.
+
+Published adaptive `sessions.questions` contains the immutable authored 16-item bank (diagnostic, probes, practice and mastery). Only authorized teachers receive the full bank; student state contains the currently issued public question and feedback for submitted answers.

@@ -45,7 +45,7 @@ export function PilotStudent({
       <div className="page-heading">
         <div>
           <div className="eyebrow">
-            MY LEARNING {pilot.synthetic ? "· SYNTHETIC DEMO" : ""}
+            MY LEARNING {pilot.synthetic ? "· SYNTHETIC VALIDATION DATA" : ""}
           </div>
           <h1>{pilot.title}</h1>
           <p>{pilot.objective}</p>
@@ -116,18 +116,19 @@ export function PilotStudent({
               <button className="button" disabled={busy}>
                 Check my answer
               </button>
-              {q.phase === "practice" && pilot.hints.length < 3 && (
-                <button
-                  type="button"
-                  className="button secondary"
-                  disabled={busy}
-                  onClick={() =>
-                    run("pilot-hint", { decisionId: pilot.decisionId })
-                  }
-                >
-                  Show next hint
-                </button>
-              )}
+              {q.phase === "practice" &&
+                pilot.hints.length < (q.hintCount ?? 0) && (
+                  <button
+                    type="button"
+                    className="button secondary"
+                    disabled={busy}
+                    onClick={() =>
+                      run("pilot-hint", { decisionId: pilot.decisionId })
+                    }
+                  >
+                    Show next hint
+                  </button>
+                )}
             </div>
           </form>
         ) : (

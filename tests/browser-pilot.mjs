@@ -64,10 +64,12 @@ try {
   await page
     .getByLabel("Assignment title")
     .fill("Synthetic pilot browser comparison");
+  await page.getByRole("button",{name:"Preview questions for approval"}).click();
+  await page.getByText("Questions generated and checked. Review the complete set before publishing.",{exact:true}).waitFor();
   await page
     .getByRole("checkbox", { name: "I reviewed the objectives" })
     .check();
-  await page.getByRole("button", { name: "Approve and assign pilot" }).click();
+  await page.getByRole("button", { name: "Publish assessment" }).click();
   await page
     .getByRole("button", { name: "Create two synthetic learner traces" })
     .click();

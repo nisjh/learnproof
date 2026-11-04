@@ -1,8 +1,13 @@
-import { HttpError, type Service } from "../service";
+import {
+  buildAssessment,
+  assessmentItems,
+  authoringDefaults,
+} from "./assessment";
+import { HttpError, hash, type Service } from "../service";
 import {
   concepts,
   items,
-  itemById,
+  itemById as getItem,
   publicItem,
   misconceptions,
 } from "./curriculum";
@@ -129,8 +134,18 @@ export class PilotService {
     };
   }
   async current(run: R) {
+    const session = (await this.core.one(
+      "SELECT s.questions,a.policy_version FROM sessions s LEFT JOIN pilot_assignments a ON a.session_id=s.id WHERE s.id=?",
+      run.session_id,
+    ))!;
+    const bank = assessmentItems(session as { questions: string });
     const h = await this.history(run),
-      decision = decide(h.attempts, h.reviews),
+      decision = decide(
+        h.attempts,
+        h.reviews,
+        bank,
+        session.policy_version !== "pilot-2027.1",
+      ),
       sequence = h.attempts.length + h.reviews.length * 100;
     await this.core.run(
       "INSERT OR IGNORE INTO pilot_decisions(id,run_id,sequence,item_id,decision,created) VALUES(?,?,?,?,?,?)",
@@ -148,6 +163,7 @@ export class PilotService {
     ))!;
     return {
       ...h,
+      bank,
       saved,
       decision: JSON.parse(saved.decision) as AdaptationDecision,
     };
@@ -161,6 +177,7 @@ export class PilotService {
         "SELECT * FROM pilot_assignments WHERE session_id=?",
         s.id,
       );
+    const itemById = (id: string) => getItem(id, h.bank);
     return {
       runId: run.id,
       sessionId: s.id,
@@ -207,6 +224,7 @@ export class PilotService {
       learners: await Promise.all(
         runs.map(async (r) => {
           const h = await this.current(r);
+          const itemById = (id: string) => getItem(id, h.bank);
           const diagnostic = h.attempts.filter(
               (a) => itemById(a.itemId).phase === "diagnostic",
             ),
@@ -216,6 +234,10 @@ export class PilotService {
           return {
             ...r,
             ...h,
+            attempts: h.attempts.map((a) => ({
+              ...a,
+              item: publicItem(itemById(a.itemId)),
+            })),
             saved: undefined,
             diagnosticScore:
               graded.length === 4
@@ -240,6 +262,7 @@ export class PilotService {
     return {
       version: POLICY_VERSION,
       concepts,
+      authoringDefaults,
       templates: who!.role === "teacher" ? items : items.map(publicItem),
       materials: await this.core.all(
         "SELECT id,name,size,extracted,extraction_status,concepts,objective,approved,created,expires FROM pilot_materials WHERE owner=? ORDER BY created DESC",
@@ -308,6 +331,8 @@ export class PilotService {
     }
     if (action === "pilot-evidence-export") {
       const e = await this.evidence(who, text(d.sessionId));
+      const itemById = (id: string) =>
+        getItem(id, assessmentItems(e.session as { questions: string }));
       const rows =
         e.session.synthetic && d.includeSynthetic !== true
           ? []
@@ -422,6 +447,15 @@ export class PilotService {
       await this.audit(who!.user_id, m.id, "material_deleted");
       return { deleted: true };
     }
+    if (action === "pilot-assessment-preview") {
+      await this.teacher(who);
+      try {
+        const questions = buildAssessment(d.itemConfig);
+        return { questions, reviewHash: await hash(JSON.stringify(questions)) };
+      } catch (e) {
+        fail((e as Error).message);
+      }
+    }
     if (action === "pilot-assignment") {
       await this.teacher(who);
       if (d.reviewed !== true)
@@ -430,6 +464,17 @@ export class PilotService {
       if (selected.length !== concepts.length)
         fail("This pilot must cover all four prerequisite-linked objectives.");
       const objective = text(d.objective);
+      let questions;
+      try {
+        questions = buildAssessment(d.itemConfig);
+      } catch (e) {
+        fail((e as Error).message);
+      }
+      if (
+        d.itemConfig &&
+        d.reviewHash !== (await hash(JSON.stringify(questions)))
+      )
+        fail("Preview and review the current questions before publishing.");
       let materialId: null | string = null;
       if (d.materialId) {
         const m = await this.material(who, text(d.materialId));
@@ -443,14 +488,15 @@ export class PilotService {
         classId: text(d.classId),
         name: text(d.name, 100),
         checkType: "pilot",
+        synthetic: d.synthetic === true,
         mode: d.mode === "supervised" ? "supervised" : "unsupervised",
       });
       await this.core.db.batch([
         this.core.db
           .prepare(
-            "UPDATE sessions SET workflow='adaptive',check_type='pilot',approved=1,objective=? WHERE id=?",
+            "UPDATE sessions SET workflow='adaptive',check_type='pilot',approved=1,objective=?,questions=? WHERE id=?",
           )
-          .bind(objective, sid),
+          .bind(objective, JSON.stringify(questions), sid),
         this.core.db
           .prepare(
             "INSERT INTO pilot_assignments(session_id,objective,concepts,material_id,policy_version,approved_at) VALUES(?,?,?,?,?,?)",
@@ -480,26 +526,50 @@ export class PilotService {
         fail(
           "Use a fresh synthetic assignment for the two-learner comparison.",
         );
-      const roster = await this.core.roster(s, 2, "all-b");
+      const classroom = (await this.core.one(
+        "SELECT join_code FROM classes WHERE id=?",
+        s.class_id,
+      ))!;
+      const bank = assessmentItems(s as { questions: string });
       const result = [];
       for (let i = 0; i < 2; i++) {
-        const student = { participant_id: roster[i].id },
-          p = (await this.core.one(
-            "SELECT * FROM participants WHERE id=?",
-            roster[i].id,
-          ))!;
-        await this.ensureRun(p);
-        // Response scripts differ, never a learner-name-to-diagnosis mapping.
-        const scripted =
-          i === 0
-            ? { ds: "(x+4)(x-3)", ps1: "(x+5)(x-3)" }
-            : { dz: "12", pz1: "10" };
+        const joined = await this.core.act(
+          req,
+          {
+            action: "join-class",
+            code: classroom.join_code,
+            alias: `VALIDATION_${i}_${id().slice(0, 6)}`,
+            password: id(),
+            newMember: true,
+          },
+          null,
+        );
+        const studentRequest = new Request(req.url, {
+          headers: { cookie: `lp=${joined.cookie}` },
+        });
+        await this.core.act(
+          studentRequest,
+          { action: "open-check", sessionId: s.id },
+          await this.core.identity(studentRequest),
+        );
+        const student = (await this.core.identity(studentRequest))!;
+        const { p } = await this.core.student(student);
+        const scripted: R = {};
+        for (const q of bank) {
+          if (i === 0 && ["ds", "ps1"].includes(q.id))
+            scripted[q.id] = q.answer.replace(
+              /([+-])(\d+)/g,
+              (_, sign, n) => (sign === "+" ? "-" : "+") + n,
+            );
+          if (i === 1 && ["dz", "pz1"].includes(q.id))
+            scripted[q.id] = q.patternAnswer;
+        }
         for (let step = 0; step < 16; step++) {
           const state = await this.studentState(student);
           if (!state.current) break;
-          const item = itemById(state.current.id);
+          const item = getItem(state.current.id, bank);
           await this.act(
-            req,
+            studentRequest,
             {
               action: "pilot-answer",
               decisionId: state.decisionId,
@@ -631,6 +701,7 @@ export class PilotService {
     if (s.workflow !== "adaptive") fail("Open a pilot assignment first.");
     const run = await this.ensureRun(p),
       h = await this.current(run);
+    const itemById = (id: string) => getItem(id, h.bank);
     if (action === "pilot-hint") {
       if (d.decisionId !== h.saved.id)
         fail("This question has changed. Refresh your assignment.");
@@ -750,7 +821,7 @@ export class PilotService {
         cid,
         who!.user_id,
         text(d.name, 100),
-        who!.synthetic ? 1 : 0,
+        who!.synthetic || d.synthetic === true ? 1 : 0,
         now(),
       );
       return { id: cid };

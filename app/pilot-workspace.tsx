@@ -3,6 +3,19 @@ import { useEffect, useState } from "react";
 import { Field } from "./ui";
 type R = Record<string, any>;
 type Api = (action: string, fields?: R, refresh?: boolean) => Promise<R>;
+const questionNames: Record<string, string> = {
+  ds: "Initial factorization",
+  dz: "Initial equation",
+  ps1: "Factor-sign probe 1",
+  ps2: "Factor-sign probe 2",
+  pz1: "Zero-product probe",
+  is1: "Expansion practice",
+  is2: "Factor-sign practice",
+  iz2: "Equation practice",
+  ms1: "Factor-sign reassessment",
+  ms2: "Expansion reassessment",
+  mz1: "Equation reassessment",
+};
 const names: Record<string, string> = {
   FACTOR_SIGN_ERROR: "Factor signs",
   ZERO_PRODUCT_MISUNDERSTANDING: "Zero-product reasoning",
@@ -53,7 +66,11 @@ export function PilotWorkspace({
     [materialId, setMaterialId] = useState(""),
     [cohort, setCohort] = useState(""),
     [outcomes, setOutcomes] = useState<R | null>(null),
-    [includeSynthetic, setIncludeSynthetic] = useState(false);
+    [includeSynthetic, setIncludeSynthetic] = useState(false),
+    [variant, setVariant] = useState("core"),
+    [parameters, setParameters] = useState<R[]>([]),
+    [preview, setPreview] = useState<R | null>(null),
+    [reviewed, setReviewed] = useState(false);
   const selected =
     data.selected?.workflow === "adaptive" ? data.selected.id : undefined;
   const refresh = async () =>
@@ -62,7 +79,12 @@ export function PilotWorkspace({
     let live = true;
     api("pilot-state", { sessionId: selected }, false)
       .then((r) => {
-        if (live) setState(r);
+        if (live) {
+          setState(r);
+          setParameters((previous) =>
+            previous.length ? previous : r.authoringDefaults,
+          );
+        }
       })
       .catch((e) => {
         if (live) setError(e.message);
@@ -261,7 +283,7 @@ export function PilotWorkspace({
     <>
       <div className="page-heading">
         <div>
-          <div className="eyebrow">FACTORING & QUADRATICS PILOT</div>
+          <div className="eyebrow">FACTORING & QUADRATICS</div>
           <h1>
             {view === "materials"
               ? "Learning materials"
@@ -296,7 +318,7 @@ export function PilotWorkspace({
         </p>
       )}
       {!state ? (
-        <p>Loading pilot workspace…</p>
+        <p>Loading classroom workspace…</p>
       ) : (
         <>
           {(view === "assignments" || view === "pilot") &&
@@ -315,7 +337,7 @@ export function PilotWorkspace({
                     onSubmit={(e) => {
                       const f = formData(e);
                       void run(async () => {
-                        if (!f.reviewed)
+                        if (!reviewed || !preview)
                           throw Error("Review and approve the item set first.");
                         const r = await api(
                           "pilot-assignment",
@@ -325,12 +347,20 @@ export function PilotWorkspace({
                             materialId: materialId || null,
                             concepts: state.concepts.map((c: R) => c.id),
                             reviewed: true,
+                            itemConfig: {
+                              variant,
+                              ...(variant === "custom"
+                                ? { questions: parameters }
+                                : {}),
+                            },
+                            reviewHash: preview.reviewHash,
+                            synthetic: f.synthetic === "on",
                           },
                           true,
                         );
                         await select(r.id);
                         setNotice(
-                          "Pilot assignment created. Share the class link from Classes, or create the synthetic comparison below.",
+                          "Assessment published. Students can join your class and open it from My Learning.",
                         );
                       });
                     }}
@@ -403,12 +433,126 @@ export function PilotWorkspace({
                         </option>
                       </select>
                     </Field>
-                    <details>
+                    <Field label="Question set">
+                      <select
+                        value={variant}
+                        onChange={(e) => {
+                          setVariant(e.target.value);
+                          setPreview(null);
+                          setReviewed(false);
+                        }}
+                      >
+                        <option value="core">
+                          Core factoring and quadratic equations
+                        </option>
+                        <option value="transfer">
+                          Transfer set with different coefficients
+                        </option>
+                        <option value="custom">
+                          Author supported questions
+                        </option>
+                      </select>
+                    </Field>
+                    {variant === "custom" && (
+                      <fieldset>
+                        <legend>Author factor and equation questions</legend>
+                        <p>
+                          Choose the constants in each supported question. Exact
+                          answers, explanations and probes are calculated for
+                          your review. Factor/expansion questions need opposite
+                          signs and a nonzero sum. Equation parameters are
+                          positive in (x − a)(x + b) = 0. Constants range from
+                          −20 to 20.
+                        </p>
+                        {parameters.map((p: R) => (
+                          <div className="two-fields" key={p.id}>
+                            <Field
+                              label={`${questionNames[p.id]}: first constant`}
+                            >
+                              <input
+                                type="number"
+                                min={-20}
+                                max={20}
+                                required
+                                value={p.a}
+                                onChange={(e) => {
+                                  setParameters((v) =>
+                                    v.map((q) =>
+                                      q.id === p.id
+                                        ? { ...q, a: Number(e.target.value) }
+                                        : q,
+                                    ),
+                                  );
+                                  setPreview(null);
+                                  setReviewed(false);
+                                }}
+                              />
+                            </Field>
+                            <Field
+                              label={`${questionNames[p.id]}: second constant`}
+                            >
+                              <input
+                                type="number"
+                                min={-20}
+                                max={20}
+                                required
+                                value={p.b}
+                                onChange={(e) => {
+                                  setParameters((v) =>
+                                    v.map((q) =>
+                                      q.id === p.id
+                                        ? { ...q, b: Number(e.target.value) }
+                                        : q,
+                                    ),
+                                  );
+                                  setPreview(null);
+                                  setReviewed(false);
+                                }}
+                              />
+                            </Field>
+                          </div>
+                        ))}
+                      </fieldset>
+                    )}
+                    <button
+                      type="button"
+                      className="button secondary"
+                      disabled={busy}
+                      onClick={() =>
+                        run(async () => {
+                          setPreview(
+                            await api(
+                              "pilot-assessment-preview",
+                              {
+                                itemConfig: {
+                                  variant,
+                                  ...(variant === "custom"
+                                    ? { questions: parameters }
+                                    : {}),
+                                },
+                              },
+                              false,
+                            ),
+                          );
+                          setReviewed(false);
+                          setNotice(
+                            "Questions generated and checked. Review the complete set before publishing.",
+                          );
+                        })
+                      }
+                    >
+                      Preview questions for approval
+                    </button>
+                    <p>
+                      Published assessments keep their exact question set. Later
+                      selections will not change existing student work.
+                    </p>
+                    <details open={!!preview}>
                       <summary>
                         Review all diagnostic, probe, practice and reassessment
                         items
                       </summary>
-                      {state.templates.map((q: R) => (
+                      {(preview?.questions ?? []).map((q: R) => (
                         <article className="pilot-item-review" key={q.id}>
                           <strong>
                             {q.phase} · {q.concept}
@@ -427,15 +571,29 @@ export function PilotWorkspace({
                       ))}
                     </details>
                     <label className="check">
-                      <input type="checkbox" name="reviewed" required />I
-                      reviewed the objectives, questions, expected answers and
+                      <input
+                        type="checkbox"
+                        name="reviewed"
+                        required
+                        checked={reviewed}
+                        disabled={!preview}
+                        onChange={(e) => setReviewed(e.target.checked)}
+                      />
+                      I reviewed the objectives, questions, expected answers and
                       classroom suitability.
+                    </label>
+                    <label className="check">
+                      <input type="checkbox" name="synthetic" />
+                      This assessment contains only synthetic validation
+                      learners (excluded from research exports by default).
                     </label>
                     <button
                       className="button"
-                      disabled={busy || !data.classes.length}
+                      disabled={
+                        busy || !data.classes.length || !preview || !reviewed
+                      }
                     >
-                      Approve and assign pilot
+                      Publish assessment
                     </button>
                   </form>
                   <button className="text-button" onClick={legacy}>
@@ -452,7 +610,7 @@ export function PilotWorkspace({
             view === "pilot" ||
             view === "assignments") && (
             <section className="card">
-              <h2>Select a pilot assignment</h2>
+              <h2>Select an assessment</h2>
               {data.sessions
                 .filter((s: R) => s.check_type === "pilot")
                 .map((s: R) => (
@@ -471,9 +629,7 @@ export function PilotWorkspace({
                   </button>
                 ))}
               {!data.sessions.some((s: R) => s.check_type === "pilot") && (
-                <p>
-                  No pilot assignments yet. Create one above or in Assignments.
-                </p>
+                <p>No factoring assessments yet. Create one in Assignments.</p>
               )}
             </section>
           )}
@@ -530,7 +686,9 @@ export function PilotWorkspace({
                             l.decision.hypotheses.some(
                               (h: R) => h.id === id && h.status === "supported",
                             ) &&
-                            l.reviews.filter((r:R)=>r.misconception===id).at(-1)?.action !== "reject",
+                            l.reviews
+                              .filter((r: R) => r.misconception === id)
+                              .at(-1)?.action !== "reject",
                         ).length
                       }{" "}
                       supported hypotheses;{" "}
@@ -558,8 +716,8 @@ export function PilotWorkspace({
                         ),
                       ).length
                     }{" "}
-                    learners met both reassessment criteria. These observations
-                    do not establish lasting learning.
+                    learners met their assigned reassessment criteria. These
+                    observations do not establish lasting learning.
                   </p>
                   <label className="check">
                     <input
@@ -680,7 +838,13 @@ export function PilotWorkspace({
                           </table>
                         </div>
                         <h4>Recommended next action</h4>
-                        {learner.reviews.length>0&&<p><strong>Latest teacher review:</strong> {learner.reviews.at(-1).action} — {learner.reviews.at(-1).reason}</p>}
+                        {learner.reviews.length > 0 && (
+                          <p>
+                            <strong>Latest teacher review:</strong>{" "}
+                            {learner.reviews.at(-1).action} —{" "}
+                            {learner.reviews.at(-1).reason}
+                          </p>
+                        )}
                         <p>{learner.decision.reason}</p>
                         <p className="fine">{learner.decision.uncertainty}</p>
                         {learner.decision.hypotheses.map((h: R) => (
@@ -768,6 +932,7 @@ export function PilotWorkspace({
                           ))}
                           {learner.attempts.map((a: R) => (
                             <div className="pilot-trace" key={a.id}>
+                              <p>{a.item?.prompt}</p>
                               <strong>
                                 {a.itemId} · {a.verification.status}
                               </strong>
@@ -903,12 +1068,20 @@ export function PilotWorkspace({
                   onSubmit={(e) => {
                     const f = formData(e);
                     void run(async () => {
-                      const r = await api("pilot-cohort-create", f, false);
+                      const r = await api(
+                        "pilot-cohort-create",
+                        { ...f, synthetic: f.synthetic === "on" },
+                        false,
+                      );
                       setCohort(r.id);
                       setNotice("Evaluation cohort created.");
                     });
                   }}
                 >
+                  <label className="check">
+                    <input type="checkbox" name="synthetic" />
+                    Synthetic validation cohort
+                  </label>
                   <Field label="Cohort name">
                     <input name="name" maxLength={100} required />
                   </Field>

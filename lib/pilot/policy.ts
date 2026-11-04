@@ -1,26 +1,48 @@
 import {
   concepts,
   interventions,
-  itemById,
-  items,
+  items as defaultItems,
   misconceptions,
 } from "./curriculum";
 import { diagnose } from "./diagnosis";
 import type {
   AdaptationDecision,
+  DiagnosticItem,
   Attempt,
   MasteryCheck,
   TeacherReview,
 } from "./types";
-export const POLICY_VERSION = "pilot-2027.1";
+export const POLICY_VERSION = "classroom-2027.2";
 export function decide(
   attempts: Attempt[],
   reviews: TeacherReview[] = [],
+  items: DiagnosticItem[] = defaultItems,
+  targetedReassessment = true,
 ): AdaptationDecision {
-  const hypotheses = diagnose(attempts),
+  const itemById = (id: string) => items.find((q) => q.id === id)!;
+  const hypotheses = diagnose(attempts, items),
     seen = new Set(attempts.map((a) => a.itemId));
+  const relevant = hypotheses.map((h) => ({
+    h,
+    review: reviews.filter((r) => r.misconception === h.id).at(-1),
+  }));
+  const supported = relevant.filter(({ h, review }) =>
+    review ? review.action !== "reject" : h.status === "supported",
+  );
+  const targets =
+    targetedReassessment && supported.length
+      ? supported.map(({ h }) => h.id)
+      : ["FACTOR_SIGN_ERROR", "ZERO_PRODUCT_MISUNDERSTANDING"];
   const mastery: MasteryCheck[] = concepts
-    .filter((c) => ["FACTOR_SIGNS", "ZERO_PRODUCT"].includes(c.id))
+    .filter(
+      (c) =>
+        ["FACTOR_SIGNS", "ZERO_PRODUCT"].includes(c.id) &&
+        targets.includes(
+          c.id === "FACTOR_SIGNS"
+            ? "FACTOR_SIGN_ERROR"
+            : "ZERO_PRODUCT_MISUNDERSTANDING",
+        ),
+    )
     .map((c) => {
       const qs = items.filter(
         (q) =>
@@ -64,7 +86,10 @@ export function decide(
     reason,
     teacherReview,
   });
-  if (attempts.length >= 16)
+  if (
+    attempts.length >= items.length &&
+    !mastery.every((m) => m.status === "criterion_met")
+  )
     return {
       ...base,
       kind: "teacher_review",
@@ -92,10 +117,7 @@ export function decide(
       reason:
         "An initial curriculum response could not be verified. Ask a teacher to review the notation before continuing.",
     };
-  const relevant = hypotheses.map((h) => ({
-    h,
-    review: reviews.filter((r) => r.misconception === h.id).at(-1),
-  }));
+
   for (const { h, review } of relevant) {
     if (review) continue;
     if (
@@ -119,9 +141,7 @@ export function decide(
       };
     }
   }
-  const supported = relevant.filter(({ h, review }) =>
-    review ? review.action !== "reject" : h.status === "supported",
-  );
+
   const ordered = [
     ...supported.map(({ h }) =>
       interventions.find((i) => i.misconception === h.id)!,
@@ -144,6 +164,7 @@ export function decide(
       );
   }
   const reassessment = ordered
+    .filter((i) => targets.includes(i.misconception!))
     .flatMap((i) =>
       items.filter(
         (q) => q.phase === "mastery" && q.target === i.misconception,
@@ -161,7 +182,7 @@ export function decide(
       ? "complete"
       : "teacher_review",
     reason: mastery.every((m) => m.status === "criterion_met")
-      ? "Reassessment criteria met on both pathways. Stop practice and retain the stated evidence conditions."
+      ? `Assigned reassessment criteria met for ${mastery.map((m) => concepts.find((c) => c.id === m.concept)!.label).join(" and ")}. Stop this practice path; schedule later retrieval under the recorded assessment conditions.`
       : "Reassessment criteria not met. Stop the loop and request a teacher-led explanation.",
   };
 }

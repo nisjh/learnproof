@@ -1,12 +1,13 @@
 # Pilot architecture
 
-Version `pilot-2027.1`, 5 November 2026. This is an additive workflow in the existing application, not a replacement for Quick, Independent or Full Cycle checks.
+Version `classroom-2027.2`, 5 November 2026. This is an additive workflow in the existing application, not a replacement for Quick, Independent or Full Cycle checks.
 
 ## Boundaries
 
-The React UI calls same-origin `/api/action`, `/api/state` and `/api/material`. The Vercel Next gateway forwards only application session cookies to the existing Sites Worker. `Service` authenticates and enforces existing class/session ownership; `PilotService` adds pilot-specific roles and records. D1 stores structured evidence and small private PDFs. No LLM, vector database, new auth provider or external student-content processor is used.
+The React UI calls same-origin `/api/action`, `/api/state` and `/api/material`. The Vercel Next gateway forwards only application session cookies to the existing Sites Worker. `Service` authenticates and enforces existing class/session ownership; `PilotService` implements the classroom adaptive workflow. The legacy pilot_* naming does not designate a separate simulation system. D1 stores structured evidence and small private PDFs. No LLM, vector database, new auth provider or external student-content processor is used.
 
 - `lib/pilot/types.ts`: domain contracts.
+- `assessment.ts`: constrained teacher authoring, generated answer keys, approval receipts and immutable published question snapshots.
 - `curriculum.ts`: reviewed versioned templates, concept graph, interventions, source references.
 - `math.ts`: exact rational coefficient parser and unordered solution-set comparison.
 - `diagnosis.ts`: independent first-response evidence, five hypothesis states and alternative explanations.
@@ -20,7 +21,7 @@ The React UI calls same-origin `/api/action`, `/api/state` and `/api/material`. 
 
 `FACTOR_COEFFICIENTS → FACTOR_SIGNS → ZERO_PRODUCT → ROOT_SUBSTITUTION`.
 
-All learners answer four diagnostic questions. A single matching error supports only a *possible* hypothesis. Unresolved evidence receives a distinct probe; at most two authored probes per hypothesis are available. Conflicting or insufficient evidence after these probes stops for teacher review. Supported hypotheses prioritize their intervention. Both practice pathways remain in the curriculum. Reassessment uses unseen numbers/reasoning and prioritizes the implicated pathway. Four correct, hint-free reassessment responses meet the local criteria; any failure stops for teacher review. There are no automatic retry loops and a hard cap of 16 initial item responses.
+All learners answer four diagnostic questions. A single matching error supports only a *possible* hypothesis. Unresolved evidence receives a distinct probe; at most two authored probes per hypothesis are available. Conflicting or insufficient evidence after these probes stops for teacher review. Supported hypotheses prioritize their intervention. Both practice pathways remain in the curriculum. Reassessment uses unseen numbers/reasoning. A single supported misconception receives its two corresponding checks; both or neither supported receive both pairs. Correct, hint-free responses to all assigned checks meet only those local criteria; any failure stops for teacher review. There are no automatic retry loops and a hard cap of 16 initial item responses.
 
 Historical diagnostic evidence is retained after improvement. Separate mastery checks update the learner's current recommendation. Revisions and revealed-answer practice do not rewrite diagnostic history or count as independent mastery. Teacher reviews record the reviewer, reason and date; latest review controls instructional priority. Rejecting a hypothesis does not remove required curriculum practice.
 
@@ -43,3 +44,9 @@ Backend and D1 migration must deploy before the frontend. The installed Sites pl
 Before release, back up D1 through the authorized hosting workflow; apply the additive migration, publish the Worker, check authenticated pilot actions, then deploy the matching Vercel frontend and repeat the synthetic browser checklist. Rollback must keep new tables; do not destructively reverse migration 0002.
 
 The review branch `codex/learnproof-pilot-2027` has `git.deploymentEnabled=false` in `vercel/vercel.json`, following [Vercel's branch configuration](https://vercel.com/docs/project-configuration/git-configuration). This keeps source review separate from the blocked backend release. Other branches retain their existing deployment behavior.
+
+## One classroom workflow
+
+Teachers select Core or Transfer, or author eleven supported numeric slots. The server generates prompts, explanations and keys, checks bounds and unfamiliar reassessment equations, and requires a matching preview hash before publishing edited configurations. The complete bank is persisted in the existing sessions.questions JSON field; later scoring, probes, adaptations, evidence and exports all read that snapshot. Older pilot-2027.1 assignments retain their four-check reassessment contract. No extra migration is needed for authoring.
+
+The two controlled students use ordinary join-class, authentication and open-check actions. Synthetic flags affect labeling and research export inclusion only. Neither names nor synthetic status enter diagnosis or policy. An ordinary teacher-created custom assessment is exercised by tests/browser-classroom.mjs, including PDF approval, publication, separate student enrollment and reauthentication, saved evidence and exports.

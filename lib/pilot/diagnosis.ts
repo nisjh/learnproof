@@ -1,12 +1,17 @@
-import { itemById, misconceptions } from "./curriculum";
+import { items, misconceptions } from "./curriculum";
 import { rootSet } from "./math";
 import type {
   Attempt,
+  DiagnosticItem,
   MisconceptionEvidence,
   MisconceptionHypothesis,
 } from "./types";
 /** One independent response per distinct diagnostic/probe; revisions and assisted practice do not reinforce labels. */
-export function diagnose(attempts: Attempt[]): MisconceptionHypothesis[] {
+export function diagnose(
+  attempts: Attempt[],
+  bank: DiagnosticItem[] = items,
+): MisconceptionHypothesis[] {
+  const itemById = (id: string) => bank.find((q) => q.id === id)!;
   return misconceptions.map((m) => {
     const evidence: MisconceptionEvidence[] = [];
     for (const a of attempts) {

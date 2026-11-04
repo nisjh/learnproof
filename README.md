@@ -1,6 +1,6 @@
 # LearnProof
 
-**Prove learning. Not just answers.** A deployable school-pilot prototype with a real database, deterministic assessment scoring, student and teacher workflows, and authorized research exports.
+**Prove learning. Not just answers.** A classroom learning platform with a real database, deterministic assessment scoring, student and teacher workflows, and authorized research exports.
 
 ## Run locally
 
@@ -73,8 +73,10 @@ The `vercel/` project builds this same frontend using standard Next.js and conne
 
 ## Diamond Challenge 2027 factoring pilot
 
-The additive `pilot-2027.1` workflow includes confirmatory M1/M2 diagnosis, exact math verification, bounded differentiated practice and unseen reassessment, private reviewed PDF materials, teacher overrides, separate external outcomes and synthetic-safe exports. Apply migration `0002_wise_vapor.sql` after the existing migrations.
+The additive `classroom-2027.2` workflow includes confirmatory M1/M2 diagnosis, exact math verification, bounded differentiated practice and unseen reassessment, private reviewed PDF materials, teacher overrides, separate external outcomes and synthetic-safe exports. Apply migration `0002_wise_vapor.sql` after the existing migrations.
 
 Start with [the teacher guide](docs/teacher_pilot_guide.md), [architecture](docs/pilot_architecture.md), [taxonomy](docs/misconception_taxonomy.md), [evaluation protocol](docs/evaluation_protocol.md), [data dictionary](docs/data_dictionary.md), [privacy checklist](docs/pilot_privacy_checklist.md), and [acceptance results](docs/acceptance_test_results.md). The browser guide is `/pilot-guide.html`; legacy checks and their protocol remain available.
 
 Do not deploy this frontend against the older backend. See the acceptance report for current deployment blockers. Local synthetic verification is not approval for real student data.
+
+The classroom workflow supports Core/Transfer question selection and constrained numeric authoring, server-generated answer keys, teacher preview/approval, and immutable published assessment banks. Synthetic learners enroll through the same class login and use the same scoring, diagnosis, practice and reassessment as ordinary learners. See [classroom verification](docs/acceptance_test_results.md).

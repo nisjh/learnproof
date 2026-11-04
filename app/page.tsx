@@ -464,7 +464,10 @@ export default function App() {
                 [BarChart3, "progress", "Progress"],
               ]
             : data?.user?.role === "researcher"
-              ? [[FlaskConical, "research", "Research & impact"], [BookOpen, "pilot", "Pilot / Demo"]]
+              ? [
+                  [FlaskConical, "research", "Research & impact"],
+                  [BookOpen, "pilot", "Pilot / Demo"],
+                ]
               : [
                   [Users, "classes", "Classes"],
                   [BookOpen, "teacher", "Assignments"],
@@ -568,9 +571,13 @@ export default function App() {
           </div>
         </header>
         {!!(data?.user?.synthetic || s?.synthetic) && (
-          <div className="demo-banner" role="region" aria-label="Synthetic demonstration notice">
+          <div
+            className="demo-banner"
+            role="region"
+            aria-label="Synthetic demonstration notice"
+          >
             <FlaskConical size={16} />
-            <strong>Synthetic demonstration</strong>
+            <strong>Synthetic validation data</strong>
             <span>
               Illustrative records only. No evidence of learning impact.
             </span>
@@ -592,7 +599,7 @@ export default function App() {
                 Try as student <ArrowRight size={13} />
               </button>
             )}
-            {student && (
+            {student && data.demoReturnAvailable && (
               <button
                 onClick={() =>
                   safe(async () => {
@@ -623,7 +630,9 @@ export default function App() {
                 Sign in
               </button>
             </div>
-          ) : student && data.pilot ? (<PilotStudent pilot={data.pilot} api={api} />) : student ? (
+          ) : student && data.pilot ? (
+            <PilotStudent pilot={data.pilot} api={api} />
+          ) : student ? (
             <>
               {assessment ? (
                 <section className="card assessment-card">
@@ -821,8 +830,27 @@ export default function App() {
                 />
               )}
             </>
-          ) : ["teacher", "assignments", "evidence", "materials", "pilot"].includes(view) ? (
-            <PilotWorkspace data={data} view={view==='teacher'?'assignments':view} api={api} select={select} legacy={()=>setModal('create')} settings={()=>go('settings')} openStudent={async participantId=>{await api('demo-student',{participantId},false);setSid('');await load('');go('student')}} />
+          ) : [
+              "teacher",
+              "assignments",
+              "evidence",
+              "materials",
+              "pilot",
+            ].includes(view) ? (
+            <PilotWorkspace
+              data={data}
+              view={view === "teacher" ? "assignments" : view}
+              api={api}
+              select={select}
+              legacy={() => setModal("create")}
+              settings={() => go("settings")}
+              openStudent={async (participantId) => {
+                await api("demo-student", { participantId }, false);
+                setSid("");
+                await load("");
+                go("student");
+              }}
+            />
           ) : data.user.role === "teacher" &&
             ["classes", "insights", "settings"].includes(view) ? (
             <TeacherWorkspace
