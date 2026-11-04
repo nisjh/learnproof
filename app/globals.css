@@ -2581,3 +2581,15 @@ th,
   letter-spacing: -0.5px;
   margin: 8px 0;
 }
+
+.pilot-comparison {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:20px;margin-top:20px}
+.pilot-learner,.pilot-review {border:1px solid var(--border,#dfe5e2);border-radius:14px;padding:20px;min-width:0}
+.pilot-trace,.pilot-item-review {padding:12px 0;border-bottom:1px solid #dfe5e2;overflow-wrap:anywhere}
+.pilot-text {white-space:pre-wrap;max-height:260px;overflow:auto;font-size:13px}
+.pilot-material {display:flex;gap:12px;flex-wrap:wrap;align-items:center;padding:14px 0;border-bottom:1px solid #dfe5e2}
+.pilot-csv {min-height:140px;font-family:monospace;font-size:13px}
+.workspace details {margin:16px 0}.workspace summary {cursor:pointer;font-weight:600;line-height:1.6}
+.pilot-learner form {margin:16px 0}.pilot-learner p {overflow-wrap:anywhere}
+.demo-banner { color: #405b79; }
+.pilot-overview {margin:20px 0;padding:16px;background:#f3f7fa;border-radius:10px}
+.pilot-overview .check {display:flex;align-items:center;gap:8px;margin:14px 0}

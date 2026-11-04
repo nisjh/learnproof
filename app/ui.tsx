@@ -236,8 +236,7 @@ export function Landing({
               <span>Not just answers.</span>
             </h1>
             <p>
-              Great answers are a start. Independent understanding is the goal.
-              See what students know, close the gaps, and check what stays.
+              Understand the evidence behind a factoring error. Confirm possible misconceptions, choose targeted practice, and reassess with unfamiliar questions.
             </p>
             <div className="hero-buttons">
               <button className="button" onClick={() => go("register")}>
@@ -299,8 +298,8 @@ export function Landing({
         </section>
         <div className="principles wrap">
           <span>Designed for Grades 9–12</span>
-          <span>Works alongside your AI tools</span>
-          <span>3–5 minute verification target</span>
+          <span>Factoring and quadratic equations</span>
+          <span>Evidence before labels</span>
           <span>Pseudonymous by design</span>
         </div>
         <section className="wrap section" id="how">
@@ -325,20 +324,20 @@ export function Landing({
               [
                 Sparkles,
                 "02",
-                "Learn with your usual tools",
-                "Use approved AI tools or our guided explanations. No chat histories required.",
+                "Ask a confirming question",
+                "One wrong answer is a clue. Follow-up questions help separate a pattern from a slip.",
               ],
               [
                 Target,
                 "03",
                 "Retrieve. Reflect. Improve.",
-                "Verify independently, then practice the concepts that need attention.",
+                "Practice factor signs or zero-product reasoning with graduated hints and optional reflection.",
               ],
               [
                 Clock3,
                 "04",
-                "Find out what stays",
-                "Return after a week to see what students can still demonstrate.",
+                "Reassess independently",
+                "Use unfamiliar questions without hints. Keep delayed external assessments separate.",
               ],
             ].map(([Icon, n, t, d]: any) => (
               <article className="step" key={n}>
@@ -362,13 +361,11 @@ export function Landing({
                 An honest way to test it.
               </h2>
               <p>
-                Does targeted retrieval after AI-assisted study lead to stronger
-                independent retention? That’s the hypothesis we’re building
-                LearnProof to investigate.
+                Does evidence-driven adaptive practice improve independently assessed understanding compared with Google Forms practice and conventional teacher feedback? The pilot is designed to investigate this question.
               </p>
               <a
                 className="inline-link"
-                href="/research-guide.html"
+                href="/pilot-guide.html"
                 target="_blank"
               >
                 Read the pilot protocol <ArrowUpRight size={17} />
@@ -378,16 +375,15 @@ export function Landing({
               <div>
                 <span className="round-letter">A</span>
                 <strong>Comparison</strong>
-                <p>Usual AI-assisted study + general review</p>
+                <p>Google Forms practice + conventional teacher feedback</p>
               </div>
               <div>
                 <span className="round-letter teal">B</span>
                 <strong>LearnProof</strong>
-                <p>Comparable study + targeted retrieval</p>
+                <p>Evidence-based diagnosis + targeted practice + reassessment</p>
               </div>
               <p className="research-footnote">
-                Same forms. Comparable review time. Baseline, verification, and
-                delayed checks. Descriptive results are not causal proof.
+                Reviewed parallel forms and comparable practice time. Independent baseline, post-test and delayed assessments. Descriptive results are not causal proof.
               </p>
             </div>
           </div>
@@ -412,15 +408,14 @@ export function Landing({
             Supervised verification uses your school’s existing procedures. Home
             self-checks are unverified; browser controls cannot establish that
             no AI was used. Question drafts require teacher validation.
-            Preliminary interviews at one school inform this prototype; they do
-            not establish effectiveness.
+            Synthetic examples do not establish effectiveness or institutional approval.
           </p>
         </section>
       </main>
       <footer className="wrap footer">
         <Logo />
         <span>A student-led venture · Diamond Challenge 2027</span>
-        <a href="/research-guide.html">Privacy & pilot readiness</a>
+        <a href="/pilot-guide.html">Privacy & pilot readiness</a>
       </footer>
     </>
   );

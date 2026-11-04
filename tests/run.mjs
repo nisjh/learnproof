@@ -829,6 +829,100 @@ await test("additive migration preserves existing accounts, classes, sessions an
   );
   old.close();
 });
+await build({entryPoints:['lib/pilot/math.ts','lib/pilot/curriculum.ts','lib/pilot/diagnosis.ts','lib/pilot/policy.ts'],outdir:dir,bundle:true,platform:'node',format:'esm',outExtension:{'.js':'.mjs'}});
+const {verify,rootSet}=await import(join(dir,'math.mjs'));
+const {items,concepts,itemById}=await import(join(dir,'curriculum.mjs'));
+const {diagnose}=await import(join(dir,'diagnosis.mjs'));
+const {decide}=await import(join(dir,'policy.mjs'));
+const attempt=(id,answer)=>({id:crypto.randomUUID(),itemId:id,answer,confidence:80,verification:verify(itemById(id),answer),reasoning:null,elapsedMs:null,hintCount:0,created:Date.now()});
+await test('T1 exact factor and root equivalence; unsafe or unsupported inputs stay ungraded',()=>{
+ for(const q of items)assert.equal(verify(q,q.answer).status,'correct',q.id);
+ assert.equal(verify(itemById('ds'),'(x+3)(x-4)').status,'correct');
+ assert.equal(verify(itemById('ds'),'(x+4)(x-3)').status,'incorrect');
+ assert.equal(verify(itemById('ds'),'(x+4)(x-3)-2x').status,'manual_review');
+ assert.equal(verify(itemById('ds'),'x^2-x-12').status,'manual_review');
+ assert.deepEqual(rootSet('x=4 or x=-3'),rootSet('-3,4'));
+ for(const s of ['eval(1)','Math.sqrt(2)','x^999','x/0','x/(x+1)','<script>','x'.repeat(201)])assert.equal(verify(itemById('ds'),s).status,'manual_review');
+});
+await test('T2 M1 needs a distinct confirmatory probe; T3 M2 follows different evidence',()=>{
+ assert.equal(diagnose([attempt('ds','(x+4)(x-3)')])[0].status,'possible');
+ assert.equal(diagnose([attempt('ds','(x+4)(x-3)'),attempt('ps1','(x+5)(x-3)')])[0].status,'supported');
+ assert.equal(diagnose([attempt('dz','12'),attempt('pz1','10')])[1].status,'supported');
+});
+await test('T5 ambiguous, unsupported and conflicting evidence does not force a label',()=>{
+ assert.equal(diagnose([attempt('ds','banana')])[0].status,'insufficient_evidence');
+ const aa=[...items.filter(q=>q.phase==='diagnostic').map(q=>attempt(q.id,q.id==='ds'?'(x+4)(x-3)':q.answer)),attempt('ps1',itemById('ps1').answer),attempt('ps2',itemById('ps2').answer)];
+ assert.equal(diagnose(aa)[0].status,'conflicting_evidence');assert.equal(decide(aa).kind,'teacher_review');
+});
+let pilotTeacher,pilotId,pilotEvidence,pdfId;
+await test('T6 private PDF upload, extraction, review and class assignment',async()=>{
+ const d=await act(null,'pilot-demo');pilotTeacher=await service.identity(request('lp='+d.cookie));
+ const classes=(await service.state(pilotTeacher)).classes;
+ const pdf=readFileSync('tests/fixtures/lesson.pdf').toString('base64');
+ const m=await act(pilotTeacher,'pilot-material-upload',{name:'lesson.pdf',base64:pdf});pdfId=m.id;assert.ok(m.text.includes('Factor'));assert.equal(m.base64,undefined);
+ await assert.rejects(act(other,'pilot-material-download',{materialId:pdfId}));
+ await assert.rejects(act(pilotTeacher,'pilot-material-upload',{name:'bad.pdf',base64:Buffer.from('%PDF-1.4 /JavaScript (bad) %%EOF').toString('base64')}));
+ await assert.rejects(act(pilotTeacher,'pilot-material-upload',{name:'bad.txt',base64:pdf}));
+ await act(pilotTeacher,'pilot-material-review',{materialId:pdfId,objective:'Factor quadratics and verify roots.',concepts:concepts.map(c=>c.id)});
+ pilotId=(await act(pilotTeacher,'pilot-assignment',{classId:classes[0].id,name:'Pilot test',reviewed:true,objective:'Factor quadratics and verify roots.',concepts:concepts.map(c=>c.id),materialId:pdfId})).id;
+});
+await test('T4 equal initial scores produce distinct first practice through response evidence',async()=>{
+ await act(pilotTeacher,'pilot-fixtures',{sessionId:pilotId});
+ pilotEvidence=(await act(pilotTeacher,'pilot-state',{sessionId:pilotId})).evidence;
+ assert.equal(pilotEvidence.learners.length,2);assert.deepEqual(pilotEvidence.learners.map(l=>l.diagnosticScore),[75,75]);
+ const first=pilotEvidence.learners.map(l=>l.decisionHistory.find(d=>d.item_id&&itemById(d.item_id).phase==='practice').item_id);
+ assert.equal(new Set(first).size,2);
+ for(const l of pilotEvidence.learners){assert.equal(l.decision.kind,'complete');assert.equal(new Set(l.attempts.map(a=>a.itemId)).size,l.attempts.length);assert.ok(l.attempts.length<=16);assert.equal(l.decision.mastery.every(m=>m.status==='criterion_met'),true)}
+});
+await test('T7 first answers, confidence, revision and reflection remain separate',async()=>{
+ const l=pilotEvidence.learners[0],who={participant_id:l.participant_id};const a=l.attempts[0];
+ await act(who,'pilot-revise',{attemptId:a.id,answer:itemById(a.itemId).answer});
+ await act(who,'pilot-reflect',{attemptId:a.id,reflection:'I checked the middle coefficient.'});
+ const s=await act(who,'pilot-state');assert.equal(s.attempts[0].answer,a.answer);assert.equal(s.attempts[0].confidence,85);assert.equal(s.events.find(e=>e.kind==='revision').data.confidence,null);assert.equal(s.events.filter(e=>e.kind==='reflection').length,1);
+});
+await test('T8 teacher override is scoped and audited',async()=>{
+ const l=pilotEvidence.learners[0];await assert.rejects(act(other,'pilot-override',{runId:l.id,misconception:'FACTOR_SIGN_ERROR',reviewAction:'reject',reason:'Not mine'}));
+ await act(pilotTeacher,'pilot-override',{runId:l.id,misconception:'FACTOR_SIGN_ERROR',reviewAction:'reject',reason:'Teacher explanation suggests a transcription slip.'});
+ const state=await act(pilotTeacher,'pilot-state',{sessionId:pilotId});assert.equal(state.evidence.learners.find(r=>r.id===l.id).reviews[0].action,'reject');
+ assert.ok(sqlite.prepare("SELECT id FROM pilot_audit WHERE entity_id=? AND action='diagnosis_reject'").get(l.id));
+});
+await test('T9 external cohort import keeps missing scores; excludes synthetic exports by default',async()=>{
+ const c=await act(pilotTeacher,'pilot-cohort-create',{name:'Synthetic comparison'});
+ await act(pilotTeacher,'pilot-evaluation-import',{cohortId:c.id,csv:'participant_id,condition,baseline,post,delayed,independent,source,assessment_date\nP001,learnproof_adaptive,40,70,,true,Teacher parallel form,2026-11-05\nP002,google_forms_teacher_feedback,40,60,50,true,Teacher parallel form,2026-11-05'});
+ const r=await act(pilotTeacher,'pilot-evaluation-list',{cohortId:c.id});assert.equal(r.rows.length,2);assert.equal(r.rows[0].delayed,null);
+ assert.equal((await act(pilotTeacher,'pilot-evaluation-export',{cohortId:c.id})).excludedSynthetic,true);
+ assert.ok((await act(pilotTeacher,'pilot-evaluation-export',{cohortId:c.id,includeSynthetic:true})).csv.includes('P001'));
+ await assert.rejects(act(other,'pilot-evaluation-list',{cohortId:c.id}));
+ await act(pilotTeacher,'pilot-walkthrough-save',{task:'Review a hypothesis',completed:true,externalConsent:false});
+ assert.ok(!(await act(pilotTeacher,'pilot-walkthrough-export',{external:true})).csv.includes('Review a hypothesis'));
+});
+await test('T10 learner isolation, no future answer keys, private material deletion',async()=>{
+ await assert.rejects(act({participant_id:pilotEvidence.learners[1].participant_id},'pilot-revise',{attemptId:pilotEvidence.learners[0].attempts[0].id,answer:'4'}));
+ await assert.rejects(act(other,'pilot-state',{sessionId:pilotId}));
+ await act(pilotTeacher,'pilot-material-delete',{materialId:pdfId});assert.equal(sqlite.prepare('SELECT id FROM pilot_materials WHERE id=?').get(pdfId),undefined);
+ assert.equal(sqlite.prepare('SELECT material_id FROM pilot_assignments WHERE session_id=?').get(pilotId).material_id,null);
+});
+await test('T7 practice hints, required confidence, stale submissions and reassessment protection',async()=>{
+ const l=pilotEvidence.learners[1];await act(pilotTeacher,'pilot-delete-run',{runId:l.id,confirm:'DELETE'});const who={participant_id:l.participant_id};
+ let current=await act(who,'pilot-state');assert.equal(current.current.answer,undefined);assert.equal(current.current.explanation,undefined);
+ await assert.rejects(act(who,'pilot-hint',{decisionId:current.decisionId}));
+ await assert.rejects(act(who,'pilot-answer',{decisionId:current.decisionId,answer:'4'}));
+ let hinted=false;
+ for(let n=0;n<16;n++){
+  current=await act(who,'pilot-state');if(!current.current)break;
+  if(current.current.phase==='practice'&&!hinted){await act(who,'pilot-hint',{decisionId:current.decisionId});hinted=true;await assert.rejects(act(who,'pilot-hint',{decisionId:'stale'}));}
+  if(current.current.phase==='mastery')await assert.rejects(act(who,'pilot-hint',{decisionId:current.decisionId}));
+  await act(who,'pilot-answer',{decisionId:current.decisionId,answer:itemById(current.current.id).answer,confidence:70});
+  await assert.rejects(act(who,'pilot-answer',{decisionId:current.decisionId,answer:'4',confidence:70}));
+ }
+ const result=await act(who,'pilot-state');assert.ok(hinted);assert.equal(result.attempts.filter(a=>a.hintCount===1).length,1);assert.equal(result.attempts.every(a=>a.reasoning===null),true);assert.equal(result.decision.kind,'complete');
+ assert.equal((await act(pilotTeacher,'pilot-evidence-export',{sessionId:pilotId})).excludedSynthetic,true);
+ assert.ok((await act(pilotTeacher,'pilot-evidence-export',{sessionId:pilotId,includeSynthetic:true})).csv.includes('confidence_before_feedback'));
+});
+await test('T6 unsupported/scanned PDF fallback and size ceiling',async()=>{
+ const m=await act(pilotTeacher,'pilot-material-upload',{name:'scan.pdf',base64:readFileSync('tests/fixtures/no-text.pdf').toString('base64')});assert.equal(m.extractionStatus,'manual_entry_required');
+ await assert.rejects(act(pilotTeacher,'pilot-material-upload',{name:'large.pdf',base64:Buffer.alloc(262145).toString('base64')}));
+});
 console.log(
   `\n${passed} tests passed. Database: temporary local SQLite. No real participants used.`,
 );

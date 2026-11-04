@@ -38,6 +38,8 @@ import {
   fmt,
   stageName,
 } from "./ui";
+import { PilotWorkspace } from "./pilot-workspace";
+import { PilotStudent } from "./pilot-student";
 import { CheckWizard } from "./check-wizard";
 import { TeacherWorkspace, StudentWorkspace, ClassJoin } from "./workspaces";
 type R = Record<string, any>;
@@ -176,12 +178,12 @@ export default function App() {
     void f().catch((e) => setError(e.message));
   };
   async function demo() {
-    const r = await api("demo", {}, false);
-    setSid(r.id);
-    setCredentials(r.demoStudent);
-    sessionStorage.setItem("lp-demo-student", JSON.stringify(r.demoStudent));
-    await load(r.id);
-    go("teacher");
+    await api("pilot-demo", {}, false);
+    setSid("");
+    setCredentials(null);
+    sessionStorage.removeItem("lp-demo-student");
+    await load("");
+    go("pilot");
   }
   async function select(id: string) {
     setSid(id);
@@ -462,12 +464,13 @@ export default function App() {
                 [BarChart3, "progress", "Progress"],
               ]
             : data?.user?.role === "researcher"
-              ? [[FlaskConical, "research", "Research & impact"]]
+              ? [[FlaskConical, "research", "Research & impact"], [BookOpen, "pilot", "Pilot / Demo"]]
               : [
-                  [LayoutDashboard, "teacher", "Home"],
                   [Users, "classes", "Classes"],
-                  [BarChart3, "insights", "Insights"],
-                  [ShieldCheck, "settings", "Settings"],
+                  [BookOpen, "teacher", "Assignments"],
+                  [BarChart3, "evidence", "Learning Evidence"],
+                  [BookOpen, "materials", "Materials"],
+                  [FlaskConical, "pilot", "Pilot / Demo"],
                 ]
           ).map(([Icon, v, label]: any) => (
             <button
@@ -489,7 +492,7 @@ export default function App() {
             Lasting understanding.
           </h4>
           <p>A small check can point to the next meaningful step.</p>
-          <a href="/research-guide.html" target="_blank">
+          <a href="/pilot-guide.html" target="_blank">
             Pilot guide <ArrowUpRight size={14} />
           </a>
         </div>
@@ -545,7 +548,11 @@ export default function App() {
                       )[view] ?? "Home")
                     : ((
                         {
-                          teacher: "Home",
+                          teacher: "Assignments",
+                          assignments: "Assignments",
+                          evidence: "Learning Evidence",
+                          materials: "Materials",
+                          pilot: "Pilot / Demo",
                           classes: "Classes",
                           insights: "Insights",
                           settings: "Settings",
@@ -561,7 +568,7 @@ export default function App() {
           </div>
         </header>
         {!!(data?.user?.synthetic || s?.synthetic) && (
-          <div className="demo-banner">
+          <div className="demo-banner" role="region" aria-label="Synthetic demonstration notice">
             <FlaskConical size={16} />
             <strong>Synthetic demonstration</strong>
             <span>
@@ -616,7 +623,7 @@ export default function App() {
                 Sign in
               </button>
             </div>
-          ) : student ? (
+          ) : student && data.pilot ? (<PilotStudent pilot={data.pilot} api={api} />) : student ? (
             <>
               {assessment ? (
                 <section className="card assessment-card">
@@ -814,8 +821,10 @@ export default function App() {
                 />
               )}
             </>
+          ) : ["teacher", "assignments", "evidence", "materials", "pilot"].includes(view) ? (
+            <PilotWorkspace data={data} view={view==='teacher'?'assignments':view} api={api} select={select} legacy={()=>setModal('create')} settings={()=>go('settings')} openStudent={async participantId=>{await api('demo-student',{participantId},false);setSid('');await load('');go('student')}} />
           ) : data.user.role === "teacher" &&
-            ["teacher", "classes", "insights", "settings"].includes(view) ? (
+            ["classes", "insights", "settings"].includes(view) ? (
             <TeacherWorkspace
               data={data}
               view={view}
@@ -1635,7 +1644,7 @@ export default function App() {
                           )}
                           <a
                             className="inline-link"
-                            href="/research-guide.html"
+                            href="/pilot-guide.html"
                             target="_blank"
                           >
                             Protocol & dictionary <ArrowUpRight size={15} />

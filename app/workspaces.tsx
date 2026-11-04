@@ -371,7 +371,7 @@ export function TeacherWorkspace({
                       className={
                         "check-row " + (s?.id === x.id ? "selected" : "")
                       }
-                      onClick={() => run(() => select(x.id))}
+                      onClick={() => run(async () => { await select(x.id); if (x.check_type === "pilot") go("evidence"); })}
                     >
                       <span>
                         <strong>{x.name}</strong>
@@ -388,7 +388,8 @@ export function TeacherWorkspace({
               <p>No checks yet. Create a check when your class is ready.</p>
             )}
           </section>
-          {s && m && (
+          {s?.workflow === "adaptive" && <section className="card"><h2>{s.name}</h2><button className="button" onClick={()=>go("evidence")}>Open pilot learning evidence</button></section>}
+          {s && m && s.workflow !== "adaptive" && (
             <>
               <section className="card">
                 <div className="section-heading">

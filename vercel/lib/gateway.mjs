@@ -1,5 +1,5 @@
 const backend = 'https://learnproof-pilot-hjw.dreamymug4.chatgpt.site';
-const routes = new Map([['/api/action', 'POST'], ['/api/state', 'GET'], ['/api/export', 'GET']]);
+const routes = new Map([['/api/action', 'POST'], ['/api/state', 'GET'], ['/api/export', 'GET'], ['/api/material', 'POST']]);
 const error = (message, status) => Response.json({error:message}, {status,headers:{'Cache-Control':'no-store'}});
 export async function gateway(req, transport = fetch) {
   const url = new URL(req.url);
@@ -16,7 +16,7 @@ export async function gateway(req, transport = fetch) {
     if ((origin && origin !== publicOrigin) || req.headers.get('sec-fetch-site') === 'cross-site') return error('Cross-origin request rejected.',403);
     if (!req.headers.get('content-type')?.startsWith('application/json')) return error('JSON required',415);
     body = await req.text();
-    if(new TextEncoder().encode(body).length > 64000) return error('Request too large',413);
+    if(new TextEncoder().encode(body).length > (url.pathname === "/api/material" ? 400000 : 64000)) return error('Request too large',413);
     headers.set('content-type','application/json');
     // CSRF is checked above at the visitor's origin before addressing the backend.
     headers.set('origin', backend);

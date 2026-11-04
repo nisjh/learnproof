@@ -21,14 +21,17 @@ const errors = [];
 page.on("pageerror", (e) => errors.push(e.message));
 const out = process.cwd() + "/outputs/redesign/";
 mkdirSync(out, { recursive: true });
+const base = process.env.TEST_URL ?? "http://127.0.0.1:5173";
+if (!/^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/.test(base)) throw Error("Local QA only");
 const started = Date.now();
 const email = `ux-${Date.now()}@example.test`;
-await page.goto("http://127.0.0.1:5173/?view=register");
+await page.goto(base + "/?view=register");
 await page.getByLabel("Email address").fill(email);
 await page
   .getByLabel("Password", { exact: true })
   .fill("test-only-long-password");
 await page.getByRole("button", { name: "Create account", exact: true }).click();
+await page.getByRole("button", { name: "Classes", exact: true }).click();
 await page.getByRole("heading", { name: "Create your first class" }).waitFor();
 await page
   .getByLabel("Class name", { exact: true })
@@ -77,7 +80,7 @@ const studentContext = await browser.newContext({
 const student = await studentContext.newPage();
 student.on("pageerror", (e) => errors.push(e.message));
 await student.goto(
-  "http://127.0.0.1:5173/?view=join&class=" + state.classes[0].join_code,
+  base + "/?view=join&class=" + state.classes[0].join_code,
 );
 await student.getByLabel("Learning name").fill("learner17");
 await student
@@ -212,7 +215,7 @@ execFileSync(
     "--config",
     "dist/server/wrangler.json",
     "--persist-to",
-    ".wrangler/redesign-qa",
+    process.env.TEST_PERSIST_PATH ?? ".wrangler/redesign-qa",
     "--command",
     `UPDATE participants SET review_started=1 WHERE session_id='${assignment.selected.id}'; UPDATE attempts SET retention_due=1 WHERE participant_id IN (SELECT id FROM participants WHERE session_id='${assignment.selected.id}') AND stage='immediate';`,
   ],
@@ -232,7 +235,7 @@ await student.screenshot({
   path: out + "student-progress-mobile.png",
   fullPage: true,
 });
-await page.getByRole("button", { name: "Insights", exact: true }).click();
+await page.getByRole("button", { name: "View insights", exact: true }).click();
 await page
   .getByRole("button", { name: /Quadratics: understanding check/ })
   .click();

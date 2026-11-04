@@ -39,3 +39,10 @@ test('uses incoming Host for Next.js internal localhost URLs',async()=>{
  const r=await gateway(new Request('http://localhost:5180/api/action',{method:'POST',headers:{host:'127.0.0.1:5180',origin:'http://127.0.0.1:5180','content-type':'application/json'},body:'{}'}),async()=>new Response('{}'));
  assert.equal(r.status,200);
 });
+
+test('material route permits bounded PDF JSON and rejects oversized bodies',async()=>{
+ const req=body=>new Request(base+'/api/material',{method:'POST',headers:{'content-type':'application/json',origin:base},body});
+ const r=await gateway(req('x'.repeat(350000)),async(url,options)=>{assert.ok(url.endsWith('/api/material'));assert.equal(options.body.length,350000);return new Response('{}')});
+ assert.equal(r.status,200);
+ assert.equal((await gateway(req('x'.repeat(400001)),()=>{throw Error('must not forward')})).status,413);
+});

@@ -153,3 +153,39 @@ export const teacherDrafts = sqliteTable("teacher_drafts", {
   draft: text("draft").notNull(),
   updated: integer("updated").notNull(),
 });
+
+// Additive pilot subsystem: legacy sessions remain unchanged.
+export const pilotAssignments = sqliteTable('pilot_assignments', {
+ sessionId:text('session_id').primaryKey(),objective:text('objective').notNull(),concepts:text('concepts').notNull(),materialId:text('material_id'),policyVersion:text('policy_version').notNull(),approvedAt:integer('approved_at').notNull(),
+});
+export const pilotMaterials=sqliteTable('pilot_materials',{
+ id:text('id').primaryKey(),owner:text('owner').notNull(),name:text('name').notNull(),data:text('data').notNull(),size:integer('size').notNull(),extracted:text('extracted').notNull(),extractionStatus:text('extraction_status').notNull(),concepts:text('concepts').notNull(),objective:text('objective'),approved:integer('approved').notNull().default(0),created:integer('created').notNull(),expires:integer('expires').notNull(),
+});
+export const pilotRuns=sqliteTable('pilot_runs',{
+ id:text('id').primaryKey(),participantId:text('participant_id').notNull().unique(),sessionId:text('session_id').notNull(),created:integer('created').notNull(),
+});
+export const pilotDecisions=sqliteTable('pilot_decisions',{
+ id:text('id').primaryKey(),runId:text('run_id').notNull(),sequence:integer('sequence').notNull(),itemId:text('item_id'),decision:text('decision').notNull(),created:integer('created').notNull(),
+},t=>[uniqueIndex('pilot_decision_sequence').on(t.runId,t.sequence)]);
+export const pilotAttempts=sqliteTable('pilot_attempts',{
+ id:text('id').primaryKey(),runId:text('run_id').notNull(),decisionId:text('decision_id').notNull().unique(),itemId:text('item_id').notNull(),answer:text('answer').notNull(),confidence:integer('confidence').notNull(),verification:text('verification').notNull(),reasoning:text('reasoning'),elapsedMs:integer('elapsed_ms'),hintCount:integer('hint_count').notNull(),created:integer('created').notNull(),
+},t=>[uniqueIndex('pilot_item_once').on(t.runId,t.itemId)]);
+export const pilotEvents=sqliteTable('pilot_events',{
+ id:text('id').primaryKey(),runId:text('run_id').notNull(),itemId:text('item_id'),kind:text('kind').notNull(),data:text('data').notNull(),created:integer('created').notNull(),
+});
+export const pilotReviews=sqliteTable('pilot_reviews',{
+ id:text('id').primaryKey(),runId:text('run_id').notNull(),teacherId:text('teacher_id').notNull(),misconception:text('misconception').notNull(),action:text('action').notNull(),reason:text('reason').notNull(),created:integer('created').notNull(),
+});
+export const pilotCohorts=sqliteTable('pilot_cohorts',{
+ id:text('id').primaryKey(),owner:text('owner').notNull(),name:text('name').notNull(),synthetic:integer('synthetic').notNull(),created:integer('created').notNull(),
+});
+export const pilotCohortGrants=sqliteTable('pilot_cohort_grants',{cohortId:text('cohort_id').notNull(),userId:text('user_id').notNull()},t=>[uniqueIndex('pilot_cohort_grant').on(t.cohortId,t.userId)]);
+export const pilotOutcomes=sqliteTable('pilot_outcomes',{
+ id:text('id').primaryKey(),cohortId:text('cohort_id').notNull(),alias:text('alias').notNull(),condition:text('condition').notNull(),baseline:real('baseline'),post:real('post'),delayed:real('delayed'),independent:integer('independent').notNull(),source:text('source').notNull(),assessmentDate:text('assessment_date').notNull(),created:integer('created').notNull(),
+},t=>[uniqueIndex('pilot_outcome_alias').on(t.cohortId,t.alias)]);
+export const pilotWalkthroughs=sqliteTable('pilot_walkthroughs',{
+ id:text('id').primaryKey(),owner:text('owner').notNull(),task:text('task').notNull(),completed:integer('completed').notNull(),durationMs:integer('duration_ms'),confusion:text('confusion'),comment:text('comment'),suggestion:text('suggestion'),externalConsent:integer('external_consent').notNull(),version:text('version').notNull(),created:integer('created').notNull(),
+});
+export const pilotAudit=sqliteTable('pilot_audit',{
+ id:text('id').primaryKey(),owner:text('owner').notNull(),entityId:text('entity_id').notNull(),action:text('action').notNull(),created:integer('created').notNull(),
+});

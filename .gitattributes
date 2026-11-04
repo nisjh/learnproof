@@ -1,0 +1,2 @@
+# Preserve PDF fixture byte offsets and cross-reference records.
+*.pdf binary

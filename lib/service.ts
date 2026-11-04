@@ -271,11 +271,12 @@ export class Service {
   }
   async act(req: Request, d: Row, who: Row | null): Promise<Row> {
     const action = txt(d.action, 40);
-    if (["login", "register", "join", "join-class", "demo"].includes(action))
+    if (["login", "register", "join", "join-class", "demo", "pilot-demo"].includes(action))
       await this.limit(
         `auth:${req.headers.get("cf-connecting-ip") ?? "local"}`,
         500,
       );
+    if (action.startsWith("pilot-")) { const {PilotService}=await import("./pilot/service");return new PilotService(this).act(req,d,who); }
     if (action === "logout") {
       const raw = req.headers.get("cookie")?.match(/(?:^|;\s*)lp=([^;]+)/)?.[1];
       if (raw)
@@ -808,6 +809,7 @@ export class Service {
       if (action === "delete") {
         if (d.confirm !== s.name)
           fail("Type the session name to confirm deletion.");
+        if(s.workflow === "adaptive"){const {PilotService}=await import("./pilot/service");await new PilotService(this).cleanupSession(s.id);}
         await this.db.batch([
           this.db
             .prepare(
@@ -1137,6 +1139,8 @@ export class Service {
         };
     }
     if (who.participant_id) {
+      const current=await this.student(who);
+      if(current.s.workflow === "adaptive") {const {PilotService}=await import("./pilot/service");return {...membership,user:{role:"student",name:current.p.code,synthetic:current.s.synthetic},session:{id:current.s.id,name:current.s.name,workflow:"adaptive",synthetic:current.s.synthetic},attempts:[],reports:[],pilot:await new PilotService(this).studentState(who)};}
       const { p, s } = await this.student(who),
         as = await this.all(
           "SELECT * FROM attempts WHERE participant_id=?",

@@ -139,4 +139,12 @@ await check("CSV headers, actual D1 data and access isolation", async () => {
     403,
   );
 });
+await check("material endpoint enforces authentication, same origin and bounded PDF validation", async()=>{
+ const body={action:'pilot-material-upload',name:'lesson.pdf',base64:Buffer.from('%PDF-1.4\nBT (Factoring signs.) Tj ET\n%%EOF').toString('base64')};
+ assert.equal((await call('/api/material',body,new Map())).status,401);
+ assert.equal((await call('/api/material',body,teacherJar,'https://untrusted.example')).status,403);
+ const r=await call('/api/material',body,teacherJar);assert.equal(r.status,200);const m=await r.json();assert.ok(m.id);assert.equal(m.base64,undefined);
+ assert.equal((await call('/api/material',{...body,name:'bad.exe'},teacherJar)).status,400);
+ await call('/api/action',{action:'pilot-material-delete',materialId:m.id},teacherJar);
+});
 console.log(`\n${count} HTTP checks passed against local D1.`);
