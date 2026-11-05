@@ -1,6 +1,6 @@
 # Direct Cloudflare deployment and Vercel cutover
 
-Status: backend deployed; Vercel preview connected; production cutover pending hosted verification. On 5 November 2026 the owner explicitly approved a fresh database, leaving old accounts and data on Sites. Cloudflare OAuth authorization and all three remote migrations completed. Existing Sites identity and data remain unchanged.
+Status: backend and public Vercel production deployed; hosted classroom and 30-learner dashboard verification passed. On 5 November 2026 the owner explicitly approved a fresh database, leaving old accounts and data on Sites. Cloudflare OAuth authorization and all three remote migrations completed. Existing Sites identity and data remain unchanged.
 
 ## Architecture
 
@@ -55,3 +55,13 @@ The IDs above are resource identifiers, not credentials. Wrangler stores OAuth c
 The teacher evidence endpoint now loads assessment evidence in bulk, preserving issued decisions and using the same policy for unissued next steps. A 30-learner service regression stays within 12 database queries; all 44 service tests pass. This avoids the [50-query free-plan invocation limit](https://developers.cloudflare.com/d1/platform/limits/). Worker execution uses regional placement near the observed ICN database primary (`aws:ap-northeast-2`) to avoid repeated intercontinental SQL round trips.
 
 An initial preview classroom run completed learner A but timed out during a response for learner B. Hosted QA was given explicit bounded timeouts and rerun after placement and evidence-read fixes. Failed-run artifacts remain separate under `outputs/cloudflare/preview`; final-run artifacts use `outputs/cloudflare/preview-final`.
+
+## Verified public release
+
+- Public URL: https://learnproof-nine.vercel.app .
+- Functional source commit: `c9e0d114a5a1e17a29694dccc5a47360cc90fb70` on `main`.
+- Verified Vercel production deployment: `dpl_5Mn2CJcRxjkkvWkJf5nNYeAEcfNL` (Git integration).
+- Production `LEARNPROOF_BACKEND_URL` points to the owner-managed Worker above.
+- Both protected-preview and public-domain classroom browser tests passed. Public verification also covered 30 normal enrollments in one synthetic assessment, correct missing scores for unfinished learners, explicit synthetic export inclusion, response CSV, and authorization denials.
+- Test results and screenshots: `outputs/cloudflare/production/`; detailed narrative: [acceptance report](acceptance_test_results.md).
+- Subsequent documentation-only commits may produce newer Vercel deployment IDs with unchanged application code.

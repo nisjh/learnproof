@@ -69,7 +69,7 @@ Read [the pilot guide](docs/PILOT_GUIDE.md), [data dictionary](docs/legacy_data_
 
 ## Vercel deployment
 
-The `vercel/` project builds this same frontend using standard Next.js and connects it through a same-origin API gateway to the existing Sites backend and D1 database. Import `nisjh/learnproof` with root directory `vercel` and include source files outside that directory. See [Vercel setup and architecture](vercel/README.md). Backend changes still require a separate Sites deployment.
+The `vercel/` project builds this frontend using standard Next.js. Its same-origin API gateway connects to the owner-managed Cloudflare Worker and D1 database through `LEARNPROOF_BACKEND_URL`. The public URL is https://learnproof-nine.vercel.app. GitHub `main` deploys the frontend; backend updates use the direct Cloudflare procedure in [deployment instructions](docs/cloudflare_deployment.md). Old Sites data remains separate after the owner-approved fresh-database cutover.
 
 ## Diamond Challenge 2027 factoring pilot
 
@@ -77,6 +77,6 @@ The additive `classroom-2027.2` workflow includes confirmatory M1/M2 diagnosis, 
 
 Start with [the teacher guide](docs/teacher_pilot_guide.md), [architecture](docs/pilot_architecture.md), [taxonomy](docs/misconception_taxonomy.md), [evaluation protocol](docs/evaluation_protocol.md), [data dictionary](docs/data_dictionary.md), [privacy checklist](docs/pilot_privacy_checklist.md), and [acceptance results](docs/acceptance_test_results.md). The browser guide is `/pilot-guide.html`; legacy checks and their protocol remain available.
 
-Do not deploy this frontend against the older backend. See the acceptance report for current deployment blockers. Local synthetic verification is not approval for real student data.
+The current release uses the matching classroom backend. See [acceptance results](docs/acceptance_test_results.md) for verification and limitations. Synthetic verification demonstrates software behavior, not educational effectiveness.
 
 The classroom workflow supports Core/Transfer question selection and constrained numeric authoring, server-generated answer keys, teacher preview/approval, and immutable published assessment banks. Synthetic learners enroll through the same class login and use the same scoring, diagnosis, practice and reassessment as ordinary learners. See [classroom verification](docs/acceptance_test_results.md).

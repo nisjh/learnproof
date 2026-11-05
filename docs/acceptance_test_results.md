@@ -1,12 +1,12 @@
 # Acceptance results — 5 November 2026
 
-**Status: locally verified; production release blocked by hosting access.** All data used below is synthetic. This report does not claim school authorization, ethics approval, psychometric validation or learning effectiveness.
+**Status: deployed and verified on the public production domain.** All data used below is synthetic. This report does not claim school authorization, ethics approval, psychometric validation or learning effectiveness.
 
 ## Verified results
 
 | Check | Result | Evidence |
 |---|---|---|
-| Existing and new service tests | **43 passed, 0 failing** | `npm test`: 29 existing checks plus 14 adaptive/classroom checks, temporary SQLite with all migrations |
+| Existing and new service tests | **44 passed, 0 failing** | `npm test`: 29 existing checks plus 15 adaptive/classroom checks, temporary SQLite with all migrations |
 | T1 exact math | Passed | Every canonical template, factor order, wrong signs, unordered roots, malformed/unsafe notation and equivalent-but-unfactored manual review |
 | T2 M1 / T3 M2 | Passed | Single errors remain possible; distinct confirmatory patterns support the appropriate hypothesis |
 | T4 equal-score paths | Passed | Both synthetic diagnostics 75%; first practices `is1` and `iz1`; unique bounded paths and separate reassessment criteria |
@@ -17,7 +17,7 @@
 | T9 evaluation | Passed | Independent score import with both conditions, missing delayed value preserved, synthetic excluded by default, consent-filtered walkthrough export |
 | T10 authorization | Passed | Other teacher/learner denials, scoped materials and cohorts, no future student answer keys, active-data deletion |
 | HTTP against local D1 | **8 passed** | Authentication, CSRF, cookies, switching/returning, CSV isolation, dedicated PDF endpoint |
-| Vercel gateway | **6 passed** | Route/method/type/body limits, cookie filtering, redirects/errors, material payload bounds |
+| Vercel gateway | **7 passed** | Route/method/type/body limits, cookie filtering, redirects/errors, material payload bounds and configurable backend validation |
 | Ordinary classroom browser journey | **Passed** | Normal teacher registration, class creation, PDF upload/approval, custom question parameters, preview/approval/publication, two separate enrollments, 75% each, distinct probes/practice/mastery, fresh student login, teacher traces, synthetic export exclusion |
 | Pilot browser journey | **Passed** | Actual PDF upload → approval → assignment → two traces → both learner views → teacher rejection → external import/export → fresh misconception-specific student path → hints, revision/reflection → reassessment completion |
 | Legacy browser journey | **Passed** | Registration, class creation/join, old check wizard, draft persistence, baseline, practice, verification, delayed check, teacher results |
@@ -27,7 +27,7 @@
 | Vercel frontend build | Passed | `npm --prefix vercel run build` |
 | Clean migration install | Passed | 0000 + 0001 + 0002 applied to a fresh local D1 directory before the final browser checks |
 | Existing public site | Reachable | Homepage HTTP 200 and anonymous `/api/state` returns no user |
-| New production release | **Not deployed / not verified** | Sites publishing tools absent; Vercel team lookup returned 403 requiring team consent |
+| New production release | **Deployed** | GitHub main c9e0d11; Vercel deployment dpl_5Mn2CJcRxjkkvWkJf5nNYeAEcfNL; matching owner-managed Cloudflare Worker and D1 |
 
 ## Problems encountered and resolved
 
@@ -68,13 +68,13 @@ Browser tests require Playwright, axe-core/playwright and Chrome. Optional `LEAR
 
 Local artifacts (gitignored): `outputs/pilot/browser-result.json`, `axe.json`, teacher/student screenshots, `unit-tests.log`, `build.log`, `migrations.log`; legacy screenshots under `outputs/redesign`. The user-facing browser preview host was unavailable, so verification used the automated local Chrome browser and saved screenshots.
 
-## Release gate and remaining work
+## Initial release blockers (resolved by direct deployment)
 
 The new source is intended for `codex/learnproof-pilot-2027` in `nisjh/learnproof`, with that branch disabled for automatic Vercel deployment via `vercel/vercel.json`. Main and the current public release must remain unchanged until the backend has migration 0002 and the matching Worker. The branch setting follows [Vercel's Git configuration](https://vercel.com/docs/project-configuration/git-configuration).
 
 Restore access to the Sites source/publish tools and authorize the Vercel team's existing app connection. Then publish/migrate backend first, deploy the matching frontend, verify synthetic flows on the actual hosts, and only then consider real collection. Confirm institutional permissions, reviewed content and assessments, processor/backup terms, a retention/deletion schedule, and support arrangements. PDF scanning/OCR, automated account recovery/deletion and scheduled cleanup remain limitations; see the privacy checklist.
 
-## Classroom clarification verification — classroom-2027.2
+## Classroom clarification verification — classroom-2027.2 (initial local run)
 
 The production learning engine now reads a teacher-published immutable bank. Core, Transfer and constrained custom question authoring use server-derived answer keys and a preview receipt. The ordinary classroom browser test authored different diagnostic constants and a new expansion reassessment, proving this is not a fixed sample-only workflow.
 
@@ -85,3 +85,17 @@ Additional service checks cover stale question preview rejection, teacher owners
 Local evidence: `outputs/classroom/result.json`, teacher/learner screenshots, `outputs/pilot/classroom-unit.log`, classroom build/regression logs. A browser-test alias comparison was fixed to honor existing uppercase learning names, and a state read now waits for assessment opening to complete.
 
 Hosted preflight against `https://learnproof-nine.vercel.app` failed the required `classroom-2027.2` version check before creating any accounts. The host still serves the previous backend. Vercel project access again returned 403 for the existing team; Sites publishing/source tools remain unavailable. Consequently cloud migration, backend/frontend release, production authentication/access checks and hosted classroom end-to-end verification remain **uncompleted**. This is not a classroom-readiness declaration.
+
+## Hosted release — 5 November 2026
+
+The owner authorized a fresh database while leaving old Sites data untouched. Vercel authorization was restored. A new owner-managed Cloudflare D1 database received migrations 0000–0002, and the existing Worker/learning engine was deployed without a separate simulation architecture. Vercel production now uses `LEARNPROOF_BACKEND_URL` to reach that Worker. GitHub main was fast-forwarded from 4312da1 to c9e0d11; the Vercel Git integration built and assigned the new release to https://learnproof-nine.vercel.app.
+
+Backend: https://learnproof-classroom.learnproof-nisjh.workers.dev; Worker version da22fb6b-65ad-43f4-aa81-8fb48c7e0ffd. See [deployment configuration](cloudflare_deployment.md) for resource IDs and commands. No passwords, OAuth credentials or database exports are committed.
+
+Protected-preview end-to-end verification passed: an ordinary teacher registered, created a class, uploaded/approved the PDF fixture, authored unfamiliar question constants, previewed and published the assessment. Two independent student accounts joined normally, each scored 75%, received different probes/practice/reassessment, completed 11 responses, and recovered saved work after fresh login. The teacher saw stored evidence and distinct recommendations. Confidence, hints, revisions, reflection and evaluation imports/exports were exercised. Anonymous export, cross-origin mutations, and cross-teacher evidence/material access were denied. Authentication cookies were HttpOnly, Secure and SameSite=Strict. No browser JavaScript errors were captured; sampled teacher/student accessibility checks had no serious/critical axe violations.
+
+Deployment fixes: new workers.dev TLS activation completed after an initial handshake failure; direct HTTP now redirects to HTTPS. One initial preview response timed out; the final rerun passed after moving Worker execution near the ICN database and consolidating teacher evidence reads. The dashboard now uses at most 12 service-level database queries for a 30-learner class, verified by the additional service regression.
+
+Final public-domain classroom and class-size checks: **passed**. Both students completed the full differentiated workflow on learnproof-nine.vercel.app. The same assessment then enrolled 28 additional ordinary synthetic students (30 total); the teacher dashboard returned all 30, with 28 correctly retaining missing initial scores. The evaluation export excluded synthetic records by default, included them after explicit opt-in, and the response export contained saved evidence. Cross-teacher evidence/export/material reads were denied, anonymous export and cross-origin requests were rejected, and secure cookie flags were verified. Preview evidence is saved locally under `outputs/cloudflare/preview-final`; public-domain artifacts use `outputs/cloudflare/production`.
+
+This validates software operation and access boundaries, not educational effectiveness, independent student work, institutional approval, or performance at unlimited scale. The approved cutover uses a fresh database: users register new teacher/student accounts; old Sites accounts were not migrated.
