@@ -46,3 +46,22 @@ test('material route permits bounded PDF JSON and rejects oversized bodies',asyn
  assert.equal(r.status,200);
  assert.equal((await gateway(req('x'.repeat(400001)),()=>{throw Error('must not forward')})).status,413);
 });
+
+test('configured backend receives only application cookies and its own origin',async()=>{
+ const previous=process.env.LEARNPROOF_BACKEND_URL;
+ try {
+  process.env.LEARNPROOF_BACKEND_URL='https://learnproof-classroom.example.workers.dev/';
+  const request=new Request(base+'/api/action',{method:'POST',headers:{origin:base,'content-type':'application/json',cookie:'lp=a; unrelated=b'},body:'{}'});
+  const result=await gateway(request,async(url,options)=>{
+   assert.equal(url,'https://learnproof-classroom.example.workers.dev/api/action');
+   assert.equal(options.headers.get('origin'),'https://learnproof-classroom.example.workers.dev');
+   assert.equal(options.headers.get('cookie'),'lp=a');
+   return new Response('{}');
+  });
+  assert.equal(result.status,200);
+  for(const value of ['http://backend.example','https://user:pass@backend.example','https://backend.example/path','https://backend.example?key=secret','invalid']) {
+   process.env.LEARNPROOF_BACKEND_URL=value;
+   assert.equal((await gateway(new Request(base+'/api/state'),()=>{throw Error('Must not forward cookies to invalid configuration')})).status,503);
+  }
+ } finally { if(previous===undefined)delete process.env.LEARNPROOF_BACKEND_URL;else process.env.LEARNPROOF_BACKEND_URL=previous; }
+});

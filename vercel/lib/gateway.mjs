@@ -1,10 +1,20 @@
-const backend = 'https://learnproof-pilot-hjw.dreamymug4.chatgpt.site';
+const defaultBackend = 'https://learnproof-pilot-hjw.dreamymug4.chatgpt.site';
+function backendOrigin() {
+  const url = new URL(process.env.LEARNPROOF_BACKEND_URL ?? defaultBackend);
+  if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash || url.pathname !== '/') {
+    throw new Error('Backend must be an HTTPS origin.');
+  }
+  return url.origin;
+}
 const routes = new Map([['/api/action', 'POST'], ['/api/state', 'GET'], ['/api/export', 'GET'], ['/api/material', 'POST']]);
 const error = (message, status) => Response.json({error:message}, {status,headers:{'Cache-Control':'no-store'}});
 export async function gateway(req, transport = fetch) {
   const url = new URL(req.url);
   if (!routes.has(url.pathname)) return error('Not found.', 404);
   if (routes.get(url.pathname) !== req.method) return error('Method not allowed.',405);
+  let backend;
+  try { backend = backendOrigin(); }
+  catch { return error('Learning service configuration is unavailable.',503); }
   const headers = new Headers();
   // Only LearnProof session cookies cross the server boundary.
   const cookies = (req.headers.get('cookie') || '').split(';').map(s=>s.trim()).filter(s=>/^(lp|lp_demo_staff)=/.test(s)).join('; ');

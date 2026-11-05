@@ -14,3 +14,7 @@ Git pushes rebuild the frontend/gateway after Vercel Git integration is enabled.
 - Five gateway tests cover CSRF, host handling, cookie filtering/preservation, request limits, response errors, CSV and redirects.
 - Seven HTTP checks against the local production gateway and the live backend passed using isolated synthetic demo records: anonymous access, teacher login, student assessment submission, withheld/released feedback, CSV and access isolation. The original test runner's final label says “local D1”; in this run the gateway used the hosted D1 backend.
 - The Vercel package installation reports zero known dependency vulnerabilities after updating Next.js from 16.3.4 to 16.4.2.
+
+## Configurable backend
+
+The server-only `LEARNPROOF_BACKEND_URL` environment variable selects the deployed backend origin. It accepts an HTTPS origin only; omit it to keep the existing Sites backend. Set it on the appropriate preview branch before testing, then on production before the matching release. See [direct Cloudflare deployment](../docs/cloudflare_deployment.md). No scoring or database logic moves into the gateway.
