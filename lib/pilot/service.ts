@@ -33,6 +33,32 @@ const numeric = (v: unknown, min: number, max: number) =>
     ? v
     : fail(`Enter a number from ${min} to ${max}.`);
 const hypothesisIds = misconceptions.map((m) => m.id);
+function parseHistory(rows: R[], reviews: R[], events: R[]) {
+  const attempts: Attempt[] = rows.map((r) => ({
+    id: r.id,
+    itemId: r.item_id,
+    answer: r.answer,
+    confidence: r.confidence,
+    verification: JSON.parse(r.verification),
+    reasoning: r.reasoning,
+    elapsedMs: r.elapsed_ms,
+    hintCount: r.hint_count,
+    created: r.created,
+  }));
+  const typedReviews: TeacherReview[] = reviews.map((r) => ({
+    id: r.id,
+    misconception: r.misconception,
+    action: r.action,
+    reason: r.reason,
+    teacherId: r.teacher_id,
+    created: r.created,
+  }));
+  return {
+    attempts,
+    reviews: typedReviews,
+    events: events.map((e): R => ({ ...e, data: JSON.parse(e.data) })),
+  };
+}
 export class PilotService {
   constructor(public core: Service) {}
   async audit(owner: string, entity: string, action: string) {
@@ -108,30 +134,7 @@ export class PilotService {
         run.id,
       ),
     ]);
-    const attempts: Attempt[] = rows.map((r) => ({
-      id: r.id,
-      itemId: r.item_id,
-      answer: r.answer,
-      confidence: r.confidence,
-      verification: JSON.parse(r.verification),
-      reasoning: r.reasoning,
-      elapsedMs: r.elapsed_ms,
-      hintCount: r.hint_count,
-      created: r.created,
-    }));
-    const typedReviews: TeacherReview[] = reviews.map((r) => ({
-      id: r.id,
-      misconception: r.misconception,
-      action: r.action,
-      reason: r.reason,
-      teacherId: r.teacher_id,
-      created: r.created,
-    }));
-    return {
-      attempts,
-      reviews: typedReviews,
-      events: events.map((e): R => ({ ...e, data: JSON.parse(e.data) })),
-    };
+    return parseHistory(rows, reviews, events);
   }
   async current(run: R) {
     const session = (await this.core.one(
@@ -215,46 +218,96 @@ export class PilotService {
       "SELECT r.*,p.code FROM pilot_runs r JOIN participants p ON p.id=r.participant_id WHERE r.session_id=? ORDER BY p.code",
       sid,
     );
+    // Read the whole authorized assessment in a bounded number of queries.
+    // Per-learner queries exceeded D1's free invocation limit for ordinary classes.
+    const [assignment, attempts, reviews, events, decisions] =
+      await Promise.all([
+        this.core.one(
+          "SELECT * FROM pilot_assignments WHERE session_id=?",
+          sid,
+        ),
+        this.core.all(
+          "SELECT a.* FROM pilot_attempts a JOIN pilot_runs r ON r.id=a.run_id WHERE r.session_id=? ORDER BY a.created,a.id",
+          sid,
+        ),
+        this.core.all(
+          "SELECT a.* FROM pilot_reviews a JOIN pilot_runs r ON r.id=a.run_id WHERE r.session_id=? ORDER BY a.created,a.id",
+          sid,
+        ),
+        this.core.all(
+          "SELECT a.* FROM pilot_events a JOIN pilot_runs r ON r.id=a.run_id WHERE r.session_id=? ORDER BY a.created,a.id",
+          sid,
+        ),
+        this.core.all(
+          "SELECT a.* FROM pilot_decisions a JOIN pilot_runs r ON r.id=a.run_id WHERE r.session_id=? ORDER BY a.created,a.sequence",
+          sid,
+        ),
+      ]);
+    const group = (rows: R[]) => {
+      const grouped = new Map<string, R[]>();
+      for (const row of rows) {
+        const bucket = grouped.get(row.run_id) ?? [];
+        bucket.push(row);
+        grouped.set(row.run_id, bucket);
+      }
+      return grouped;
+    };
+    const [attemptGroups, reviewGroups, eventGroups, decisionGroups] = [
+      attempts,
+      reviews,
+      events,
+      decisions,
+    ].map(group);
+    const bank = assessmentItems(s as { questions: string });
+    const itemById = (id: string) => getItem(id, bank);
     return {
       session: s,
-      assignment: await this.core.one(
-        "SELECT * FROM pilot_assignments WHERE session_id=?",
-        sid,
-      ),
-      learners: await Promise.all(
-        runs.map(async (r) => {
-          const h = await this.current(r);
-          const itemById = (id: string) => getItem(id, h.bank);
-          const diagnostic = h.attempts.filter(
-              (a) => itemById(a.itemId).phase === "diagnostic",
-            ),
-            graded = diagnostic.filter(
-              (a) => a.verification.status !== "manual_review",
-            );
-          return {
-            ...r,
-            ...h,
-            attempts: h.attempts.map((a) => ({
-              ...a,
-              item: publicItem(itemById(a.itemId)),
-            })),
-            saved: undefined,
-            diagnosticScore:
-              graded.length === 4
-                ? (100 *
-                    graded.filter((a) => a.verification.status === "correct")
-                      .length) /
-                  4
-                : null,
-            decisionHistory: (
-              await this.core.all(
-                "SELECT * FROM pilot_decisions WHERE run_id=? ORDER BY created,sequence",
-                r.id,
-              )
-            ).map((d) => ({ ...d, decision: JSON.parse(d.decision) })),
-          };
-        }),
-      ),
+      assignment,
+      learners: runs.map((r) => {
+        const h = parseHistory(
+          attemptGroups.get(r.id) ?? [],
+          reviewGroups.get(r.id) ?? [],
+          eventGroups.get(r.id) ?? [],
+        );
+        const decisionHistory = (decisionGroups.get(r.id) ?? []).map((d) => ({
+          ...d,
+          decision: JSON.parse(d.decision),
+        }));
+        const sequence = h.attempts.length + h.reviews.length * 100;
+        // Preserve issued decisions; project the same policy for unissued next steps.
+        // Viewing evidence never needs to issue a new question or write a decision.
+        const decision =
+          decisionHistory.find((d) => d.sequence === sequence)?.decision ??
+          decide(
+            h.attempts,
+            h.reviews,
+            bank,
+            assignment?.policy_version !== "pilot-2027.1",
+          );
+        const graded = h.attempts.filter(
+          (a) =>
+            itemById(a.itemId).phase === "diagnostic" &&
+            a.verification.status !== "manual_review",
+        );
+        return {
+          ...r,
+          ...h,
+          bank,
+          decision,
+          attempts: h.attempts.map((a) => ({
+            ...a,
+            item: publicItem(itemById(a.itemId)),
+          })),
+          diagnosticScore:
+            graded.length === 4
+              ? (100 *
+                  graded.filter((a) => a.verification.status === "correct")
+                    .length) /
+                4
+              : null,
+          decisionHistory,
+        };
+      }),
     };
   }
   async workspace(who: R | null, sid?: string) {

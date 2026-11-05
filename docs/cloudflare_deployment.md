@@ -34,7 +34,7 @@ References: [Cloudflare D1 migrations](https://developers.cloudflare.com/d1/refe
 ## Provisioned resources — 5 November 2026
 
 - Cloudflare account: `144d3e18dcb998c47175d369aa3f0b02`.
-- Worker: `learnproof-classroom`, version `df21202d-9dba-432f-aad8-10f49981cf34`.
+- Worker: `learnproof-classroom`, version `da22fb6b-65ad-43f4-aa81-8fb48c7e0ffd`.
 - Backend: https://learnproof-classroom.learnproof-nisjh.workers.dev . HTTP redirects to HTTPS.
 - D1 database: `learnproof-classroom`, ID `aa468841-9284-4683-a8ad-7c09a5d66828`, APAC location.
 - Applied migrations: 0000, 0001, 0002. Old Sites data was not imported or deleted.
@@ -49,3 +49,9 @@ node scripts/prepare-cloudflare.mjs 144d3e18dcb998c47175d369aa3f0b02 aa468841-92
 ```
 
 The IDs above are resource identifiers, not credentials. Wrangler stores OAuth credentials outside the repository. The hosted test supports `TEST_AUTHORIZED_HOST` and `TEST_OUTPUT_DIR`; protected-preview access is passed in memory through `TEST_ACCESS_URL`, never committed or written into test artifacts.
+
+## Deployment hardening
+
+The teacher evidence endpoint now loads assessment evidence in bulk, preserving issued decisions and using the same policy for unissued next steps. A 30-learner service regression stays within 12 database queries; all 44 service tests pass. This avoids the [50-query free-plan invocation limit](https://developers.cloudflare.com/d1/platform/limits/). Worker execution uses regional placement near the observed ICN database primary (`aws:ap-northeast-2`) to avoid repeated intercontinental SQL round trips.
+
+An initial preview classroom run completed learner A but timed out during a response for learner B. Hosted QA was given explicit bounded timeouts and rerun after placement and evidence-read fixes. Failed-run artifacts remain separate under `outputs/cloudflare/preview`; final-run artifacts use `outputs/cloudflare/preview-final`.

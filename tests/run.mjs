@@ -1402,6 +1402,43 @@ await test("Authored assessment handles missing and unexpected answers without f
   assert.equal(l.diagnosticScore, null);
   assert.equal(l.decision.hypotheses[0].status, "insufficient_evidence");
 });
+await test("Classroom-sized evidence reads stay below D1's free request limit", async () => {
+  const c = (await service.state(ordinaryTeacher)).classes.find(
+    (c) => c.id === classroomId,
+  );
+  for (let i = 0; i < 30; i++) {
+    const joined = await act(null, "join-class", {
+      code: c.join_code,
+      alias: "CLASS_SIZE_" + i,
+      password: "synthetic-class-size-password",
+      newMember: true,
+    });
+    let who = await service.identity(request("lp=" + joined.cookie));
+    await act(who, "open-check", { sessionId: classroomAssessment });
+    who = await service.identity(request("lp=" + joined.cookie));
+    await act(who, "pilot-state");
+  }
+  const original = db.prepare;
+  let queries = 0;
+  db.prepare = function (sql) {
+    queries++;
+    return original.call(this, sql);
+  };
+  try {
+    const result = await act(ordinaryTeacher, "pilot-state", {
+      sessionId: classroomAssessment,
+    });
+    assert.ok(result.evidence.learners.length >= 30);
+    assert.equal(
+      result.evidence.learners.find((l) => l.code === "CONTROLLED_0")
+        .diagnosticScore,
+      75,
+    );
+    assert.ok(queries <= 12, `Dashboard made ${queries} queries`);
+  } finally {
+    db.prepare = original;
+  }
+});
 console.log(
   `\n${passed} tests passed. Database: temporary local SQLite. No real participants used.`,
 );

@@ -39,11 +39,9 @@ Files expire for download/assignment use after 90 days. Expiry is not an automat
 
 ## Deployment
 
-Backend and D1 migration must deploy before the frontend. The installed Sites plugin exposes no publishing/source tools in this session, so a new production release cannot yet be verified. Do not advance the main branch or deploy the new Vercel UI alone. Build and browser evidence are local until the acceptance report says otherwise. The production frontend remains `https://learnproof-nine.vercel.app`.
+The owner approved a fresh Cloudflare D1 database on 5 November 2026, preserving old data on Sites. The same Worker and schema now deploy directly to the owner's Cloudflare account; the Vercel gateway selects the backend through server-only `LEARNPROOF_BACKEND_URL`. See [deployment status and resources](cloudflare_deployment.md). Backend updates and migrations precede the matching frontend release.
 
-Before release, back up D1 through the authorized hosting workflow; apply the additive migration, publish the Worker, check authenticated pilot actions, then deploy the matching Vercel frontend and repeat the synthetic browser checklist. Rollback must keep new tables; do not destructively reverse migration 0002.
-
-The review branch `codex/learnproof-pilot-2027` has `git.deploymentEnabled=false` in `vercel/vercel.json`, following [Vercel's branch configuration](https://vercel.com/docs/project-configuration/git-configuration). This keeps source review separate from the blocked backend release. Other branches retain their existing deployment behavior.
+The review branch disables automatic Vercel deployment. Production remains tied to `main`. Hosted browser verification covers the actual gateway, backend and database before release. The teacher evidence endpoint uses bounded bulk reads so query count does not grow with the number of learners. Teacher reads project the existing diagnosis/adaptation policy without issuing student questions or creating response evidence.
 
 ## One classroom workflow
 

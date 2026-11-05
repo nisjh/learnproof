@@ -33,6 +33,8 @@ if (accessUrl && new URL(accessUrl).origin !== url.origin)
   throw Error("Preview authorization must match the exact test origin.");
 const newContext = async (options = {}) => {
   const context = await browser.newContext(options);
+  context.setDefaultTimeout(60000);
+  context.setDefaultNavigationTimeout(60000);
   if (accessUrl) {
     const response = await context.request.get(accessUrl);
     if (!response.ok()) throw Error("Preview authorization failed.");
@@ -187,6 +189,9 @@ try {
     await request(teacherContext, "pilot-state", { sessionId: published.id })
   ).evidence.assignment;
   assert.ok(assignmentRecord.material_id);
+  console.log(
+    "PASS hosted teacher registration, PDF approval, authoring and publishing",
+  );
   for (let i = 0; i < 2; i++) {
     const context = await newContext({
       viewport: { width: 1100, height: 850 },
@@ -326,6 +331,13 @@ try {
       attempts: completed.attempts.length,
       questions: touched,
     });
+    console.log(
+      "PASS learner",
+      i + 1,
+      "completed",
+      completed.attempts.length,
+      "stored responses",
+    );
     await context.close();
   }
   // Authenticate anew, using the same student login and the published assessment.
@@ -428,6 +440,62 @@ try {
   assert.ok(
     !readFileSync(out + "excluded-synthetic.csv", "utf8").includes("SYNTH_A"),
   );
+  await teacher
+    .getByRole("checkbox", {
+      name: "Explicitly include SYNTHETIC demo data in this export",
+    })
+    .check();
+  const includedDownload = teacher.waitForEvent("download");
+  await teacher
+    .getByRole("button", { name: "Export evaluation CSV", exact: true })
+    .click();
+  await (await includedDownload).saveAs(out + "included-synthetic.csv");
+  assert.ok(
+    readFileSync(out + "included-synthetic.csv", "utf8").includes("SYNTH_A"),
+  );
+  const responseExport = await request(
+    teacherContext,
+    "pilot-evidence-export",
+    { sessionId: published.id, includeSynthetic: true },
+  );
+  assert.ok(responseExport.csv.includes("confidence_before_feedback"));
+  writeFileSync(out + "response-evidence.csv", responseExport.csv);
+  const classSize = Number(process.env.TEST_CLASS_SIZE ?? 2);
+  assert.ok(Number.isInteger(classSize) && classSize >= 2 && classSize <= 30);
+  for (let offset = 2; offset < classSize; offset += 4) {
+    await Promise.all(
+      Array.from(
+        { length: Math.min(4, classSize - offset) },
+        async (_, index) => {
+          const enrolled = await newContext();
+          await request(enrolled, "join-class", {
+            code: classroom.join_code,
+            alias: "SIZE_" + runId + "_" + (offset + index),
+            password: crypto.randomUUID(),
+            newMember: true,
+          });
+          await request(enrolled, "open-check", { sessionId: published.id });
+          const saved = await state(enrolled);
+          assert.equal(saved.pilot.current.id, "ds");
+          assert.equal(saved.pilot.attempts.length, 0);
+          await enrolled.close();
+        },
+      ),
+    );
+  }
+  const classEvidence = (
+    await request(teacherContext, "pilot-state", { sessionId: published.id })
+  ).evidence;
+  assert.equal(classEvidence.learners.length, classSize);
+  assert.equal(
+    classEvidence.learners.filter((l) => l.diagnosticScore === null).length,
+    classSize - 2,
+  );
+  console.log(
+    "PASS teacher dashboard with",
+    classSize,
+    "normally enrolled learners",
+  );
   const otherTeacher = await newContext();
   await request(otherTeacher, "register", {
     username: "classroom-isolation-" + runId + "@example.test",
@@ -461,6 +529,7 @@ try {
         passed: true,
         base,
         assessmentId: published.id,
+        classSize,
         ordinaryTeacher: true,
         ordinaryEnrollment: true,
         sameAssessment: true,
