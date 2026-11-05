@@ -16,30 +16,37 @@ if (
     [
       "learnproof-nine.vercel.app",
       "learnproof-pilot-hjw.dreamymug4.chatgpt.site",
+      process.env.TEST_AUTHORIZED_HOST,
     ].includes(url.hostname)
   )
 )
   throw Error("Use localhost or explicitly authorized LearnProof hosts.");
-const preflight = await (await fetch(base + "/api/state")).json();
-assert.equal(
-  preflight.assessmentVersion,
-  "classroom-2027.2",
-  "The classroom backend has not been deployed. No test accounts created.",
-);
 const browser = await chromium.launch({
   executablePath:
     process.env.CHROME_EXECUTABLE ??
     "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
   headless: true,
 });
-const teacherContext = await browser.newContext({
+// A deployment share URL is supplied in memory only for protected preview QA.
+const accessUrl = process.env.TEST_ACCESS_URL;
+if (accessUrl && new URL(accessUrl).origin !== url.origin)
+  throw Error("Preview authorization must match the exact test origin.");
+const newContext = async (options = {}) => {
+  const context = await browser.newContext(options);
+  if (accessUrl) {
+    const response = await context.request.get(accessUrl);
+    if (!response.ok()) throw Error("Preview authorization failed.");
+  }
+  return context;
+};
+const teacherContext = await newContext({
     viewport: { width: 1440, height: 1000 },
   }),
   teacher = await teacherContext.newPage();
 const contexts = [teacherContext],
   errors = [];
 teacher.on("pageerror", (e) => errors.push(e.message));
-const out = "outputs/classroom/";
+const out = process.env.TEST_OUTPUT_DIR ?? "outputs/classroom/";
 mkdirSync(out, { recursive: true });
 const runId = Date.now().toString(36),
   password = crypto.randomUUID(),
@@ -60,6 +67,27 @@ const state = async (context, session = "") =>
   ).json();
 const answers = [];
 try {
+  const preflight = await (
+    await teacherContext.request.get(base + "/api/state")
+  ).json();
+  assert.equal(
+    preflight.assessmentVersion,
+    "classroom-2027.2",
+    "The classroom backend has not been deployed. No test accounts created.",
+  );
+  assert.equal(
+    (await teacherContext.request.get(base + "/api/export")).status(),
+    401,
+  );
+  assert.equal(
+    (
+      await teacherContext.request.post(base + "/api/action", {
+        headers: { origin: "https://unrelated.example" },
+        data: { action: "register" },
+      })
+    ).status(),
+    403,
+  );
   await teacher.goto(base + "/?view=register");
   await teacher
     .getByLabel("Email address")
@@ -82,16 +110,20 @@ try {
     })
     .waitFor();
   const classroom = (await state(teacherContext)).classes[0];
+  const authCookie = (await teacherContext.cookies()).find(
+    (cookie) => cookie.name === "lp",
+  );
+  assert.ok(authCookie?.httpOnly);
+  assert.equal(authCookie.sameSite, "Strict");
+  if (!local) assert.equal(authCookie.secure, true);
   await teacher
     .getByRole("button", { name: "Assignments", exact: true })
     .click();
-  await teacher
-    .getByLabel("Upload lesson PDF")
-    .setInputFiles({
-      name: "lesson.pdf",
-      mimeType: "application/pdf",
-      buffer: readFileSync("tests/fixtures/lesson.pdf"),
-    });
+  await teacher.getByLabel("Upload lesson PDF").setInputFiles({
+    name: "lesson.pdf",
+    mimeType: "application/pdf",
+    buffer: readFileSync("tests/fixtures/lesson.pdf"),
+  });
   await teacher
     .getByRole("button", { name: "Approve material and objectives" })
     .click();
@@ -156,7 +188,7 @@ try {
   ).evidence.assignment;
   assert.ok(assignmentRecord.material_id);
   for (let i = 0; i < 2; i++) {
-    const context = await browser.newContext({
+    const context = await newContext({
       viewport: { width: 1100, height: 850 },
     });
     contexts.push(context);
@@ -297,7 +329,7 @@ try {
     await context.close();
   }
   // Authenticate anew, using the same student login and the published assessment.
-  const returning = await browser.newContext();
+  const returning = await newContext();
   contexts.push(returning);
   const page = await returning.newPage();
   await page.goto(base + "/?view=join&class=" + classroom.join_code);
@@ -396,6 +428,31 @@ try {
   assert.ok(
     !readFileSync(out + "excluded-synthetic.csv", "utf8").includes("SYNTH_A"),
   );
+  const otherTeacher = await newContext();
+  await request(otherTeacher, "register", {
+    username: "classroom-isolation-" + runId + "@example.test",
+    password: crypto.randomUUID(),
+    role: "teacher",
+  });
+  for (const data of [
+    { action: "pilot-state", sessionId: published.id },
+    {
+      action: "pilot-evidence-export",
+      sessionId: published.id,
+      includeSynthetic: true,
+    },
+    {
+      action: "pilot-material-download",
+      materialId: assignmentRecord.material_id,
+    },
+  ])
+    assert.equal(
+      (
+        await otherTeacher.request.post(base + "/api/action", { data })
+      ).status(),
+      403,
+    );
+  await otherTeacher.close();
   assert.deepEqual(errors, []);
   writeFileSync(
     out + "result.json",
@@ -416,6 +473,12 @@ try {
           ),
         ),
         persistentRelogin: true,
+        accessControls: {
+          anonymousExportDenied: true,
+          crossOriginDenied: true,
+          secureCookies: !local,
+          crossTeacherDenied: true,
+        },
         synthetic: true,
         consoleErrors: errors,
       },

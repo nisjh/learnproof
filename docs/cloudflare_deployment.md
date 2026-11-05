@@ -1,6 +1,6 @@
 # Direct Cloudflare deployment and Vercel cutover
 
-Status: prepared, not deployed. On 5 November 2026 the owner explicitly approved a fresh database, leaving old accounts and data on Sites. Cloudflare account creation and CLI authorization are pending. Existing Sites identity and production routing remain unchanged until hosted validation succeeds.
+Status: backend deployed; Vercel preview connected; production cutover pending hosted verification. On 5 November 2026 the owner explicitly approved a fresh database, leaving old accounts and data on Sites. Cloudflare OAuth authorization and all three remote migrations completed. Existing Sites identity and data remain unchanged.
 
 ## Architecture
 
@@ -30,3 +30,22 @@ The Vercel gateway reads server-only `LEARNPROOF_BACKEND_URL`. Until explicitly 
 Before production cutover, retain the current deployment and Sites backend. If the new deployment fails, restore the prior frontend deployment and its prior backend configuration together. Old and new databases are separate: after real writes reach the new database, switching back would hide those records from the public interface. Preserve the new database and reconcile records before any such rollback. Never delete either database as a deployment repair.
 
 References: [Cloudflare D1 migrations](https://developers.cloudflare.com/d1/reference/migrations/), [Wrangler configuration](https://developers.cloudflare.com/workers/wrangler/configuration/), [D1 import/export](https://developers.cloudflare.com/d1/best-practices/import-export-data/).
+
+## Provisioned resources — 5 November 2026
+
+- Cloudflare account: `144d3e18dcb998c47175d369aa3f0b02`.
+- Worker: `learnproof-classroom`, version `df21202d-9dba-432f-aad8-10f49981cf34`.
+- Backend: https://learnproof-classroom.learnproof-nisjh.workers.dev . HTTP redirects to HTTPS.
+- D1 database: `learnproof-classroom`, ID `aa468841-9284-4683-a8ad-7c09a5d66828`, APAC location.
+- Applied migrations: 0000, 0001, 0002. Old Sites data was not imported or deleted.
+- Vercel project: `prj_07ZXH2mcbz1tbYz1WbP5DP2xNRiY`, team `team_5nzoBrW01OMutmpjRt2uzX2Y`.
+- Preview deployment `dpl_3n3DLnnS9hLrGBnLme6LtadqZxvn` uses the new backend through a branch-scoped `LEARNPROOF_BACKEND_URL`.
+- Fresh workers.dev TLS activation initially failed; HTTPS began working without disabling certificate verification.
+
+Recreate the local deployment configuration after building with:
+
+```sh
+node scripts/prepare-cloudflare.mjs 144d3e18dcb998c47175d369aa3f0b02 aa468841-9284-4683-a8ad-7c09a5d66828 learnproof-classroom learnproof-classroom
+```
+
+The IDs above are resource identifiers, not credentials. Wrangler stores OAuth credentials outside the repository. The hosted test supports `TEST_AUTHORIZED_HOST` and `TEST_OUTPUT_DIR`; protected-preview access is passed in memory through `TEST_ACCESS_URL`, never committed or written into test artifacts.
