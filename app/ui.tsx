@@ -208,6 +208,19 @@ export function Landing({
 }) {
   return (
     <>
+      <a className="aiwise-banner" href="https://aiwise-network.vercel.app/">
+        <span className="aiwise-banner-inner">
+          <span className="aiwise-brand">
+            <span className="aiwise-brand-mark" aria-hidden="true" />
+            <span>
+              <strong>AIWISE</strong>
+              <span className="aiwise-brand-caption">Organization &amp; online community</span>
+            </span>
+          </span>
+          <span className="aiwise-relationship">LearnProof <span aria-hidden="true">·</span> An AIWISE tool</span>
+          <span className="aiwise-banner-link">Explore the community <ArrowUpRight size={17} aria-hidden="true" /></span>
+        </span>
+      </a>
       <header className="public-nav">
         <Logo />
         <nav>
@@ -227,9 +240,6 @@ export function Landing({
       <main>
         <section className="hero wrap">
           <div className="hero-copy">
-            <a className="aiwise-badge" href="https://aiwise-network.vercel.app/">
-              An AIWISE tool <ArrowUpRight size={14} aria-hidden="true" />
-            </a>
             <div className="eyebrow">
               <span className="dot" /> LEARNING THAT LASTS
             </div>
