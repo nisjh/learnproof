@@ -227,6 +227,9 @@ export function Landing({
       <main>
         <section className="hero wrap">
           <div className="hero-copy">
+            <a className="aiwise-badge" href="https://aiwise-network.vercel.app/">
+              An AIWISE tool <ArrowUpRight size={14} aria-hidden="true" />
+            </a>
             <div className="eyebrow">
               <span className="dot" /> LEARNING THAT LASTS
             </div>
@@ -402,6 +405,25 @@ export function Landing({
             Try the teacher workspace <ArrowRight size={17} />
           </button>
         </section>
+        <section className="wrap aiwise-about" aria-labelledby="aiwise-heading">
+          <div>
+            <div className="eyebrow">PART OF AIWISE</div>
+            <h2 id="aiwise-heading">A tool within a learning community.</h2>
+            <p>
+              LearnProof is an AIWISE tool for teacher-led assessment, targeted
+              practice and review of learning evidence. AIWISE is a student-led
+              organization and online community connecting students and educators
+              through events, discussion and practical resources.
+            </p>
+            <p>
+              Synthetic workflow tests demonstrate software behavior, not
+              educational effectiveness. Classroom evaluation is still needed.
+            </p>
+          </div>
+          <a className="inline-link" href="https://aiwise-network.vercel.app/">
+            Explore the AIWISE community <ArrowUpRight size={17} aria-hidden="true" />
+          </a>
+        </section>
         <section className="wrap limitations">
           <ShieldCheck size={22} />
           <p>
@@ -414,7 +436,7 @@ export function Landing({
       </main>
       <footer className="wrap footer">
         <Logo />
-        <span>A student-led venture · Diamond Challenge 2027</span>
+        <span>A student-led venture · Diamond Challenge 2027<br /><a href="https://aiwise-network.vercel.app/">Part of AIWISE · Explore the community</a></span>
         <a href="/pilot-guide.html">Privacy & pilot readiness</a>
       </footer>
     </>
