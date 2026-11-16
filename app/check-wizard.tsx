@@ -1,6 +1,8 @@
 "use client";
-import { useEffect, useState, useRef } from "react";
+import { useEffect, useEffectEvent, useState, useRef } from "react";
 import { Field, stageName } from "./ui";
+// Legacy API projections combine different row shapes; keep this compatibility boundary explicit.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
 type R = Record<string, any>;
 export function CheckWizard({
   data,
@@ -14,7 +16,7 @@ export function CheckWizard({
   busy: boolean;
 }) {
   const [step, setStep] = useState(0),
-    [started] = useState(Date.now()),
+    [started] = useState(Date.now),
     [bank, setBank] = useState<R[]>([]),
     [error, setError] = useState("");
   const [draft, setDraft] = useState<R>({
@@ -36,10 +38,15 @@ export function CheckWizard({
   const [preview, setPreview] = useState(false),
     [ready, setReady] = useState(false);
   const pendingSave = useRef<Promise<void>>(Promise.resolve());
-  const [draftStatus, setDraftStatus] = useState("Loading draft…");
+  const [savedDraft, setSavedDraft] = useState<R | null>(null);
+  const [failedDraft, setFailedDraft] = useState<R | null>(null);
+  const draftStatus = !ready ? "Loading draft…" : failedDraft === draft
+    ? "Draft not saved. Check your connection before leaving."
+    : savedDraft === draft ? "Draft saved to your account." : "Saving draft…";
+  const loadTemplates = useEffectEvent(() => api("templates", {}, false));
   useEffect(() => {
     let active = true;
-    api("templates", {}, false)
+    loadTemplates()
       .then((r) => {
         if (!active) return;
         setBank(r.questions);
@@ -67,7 +74,6 @@ export function CheckWizard({
   }, []);
   useEffect(() => {
     if (!ready) return;
-    setDraftStatus("Saving draft…");
     const timer = setTimeout(() => {
       pendingSave.current = pendingSave.current
         .catch(() => {})
@@ -78,12 +84,10 @@ export function CheckWizard({
             body: JSON.stringify({ action: "save-check-draft", draft }),
           });
           if (!res.ok) throw Error("Draft could not be saved.");
-          setDraftStatus("Draft saved to your account.");
+          setSavedDraft(draft);
         })
         .catch(() => {
-          setDraftStatus(
-            "Draft not saved. Check your connection before leaving.",
-          );
+          setFailedDraft(draft);
         });
     }, 500);
     return () => clearTimeout(timer);
@@ -97,7 +101,7 @@ export function CheckWizard({
         ? ["immediate"]
         : ["baseline", "immediate", "delayed"];
   const questions = draft.questions.filter((q: R) => stages.includes(q.stage));
-  const edit = (id: string, field: string, value: any) =>
+  const edit = (id: string, field: string, value: string | string[]) =>
     update({
       questions: draft.questions.map((q: R) =>
         q.id === id ? { ...q, [field]: value } : q,

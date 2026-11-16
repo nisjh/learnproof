@@ -16,6 +16,8 @@ import { decide, POLICY_VERSION } from "./policy";
 import { inspectPdf } from "./materials";
 import { csv, parseEvaluationCsv, dictionary } from "./csv";
 import type { Attempt, TeacherReview, AdaptationDecision } from "./types";
+// Legacy API projections combine different row shapes; keep this compatibility boundary explicit.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
 type R = Record<string, any>;
 const id = () => crypto.randomUUID(),
   now = () => Date.now();
@@ -271,7 +273,8 @@ export class PilotService {
         );
         const decisionHistory = (decisionGroups.get(r.id) ?? []).map((d) => ({
           ...d,
-          decision: JSON.parse(d.decision),
+          sequence: d.sequence as number,
+          decision: JSON.parse(d.decision) as AdaptationDecision,
         }));
         const sequence = h.attempts.length + h.reviews.length * 100;
         // Preserve issued decisions; project the same policy for unissued next steps.

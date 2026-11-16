@@ -22,6 +22,10 @@ const context = await browser.newContext({
   page = await context.newPage(),
   errors = [];
 page.on("pageerror", (e) => errors.push(e.message));
+// Optional browser storage may be disabled; the full demo must still work.
+await context.addInitScript(() => {
+  Object.defineProperty(window, "sessionStorage", { get() { throw new Error("Storage unavailable"); } });
+});
 const out = "outputs/pilot/";
 mkdirSync(out, { recursive: true });
 await build({entryPoints:['lib/pilot/curriculum.ts'],outfile:out+'curriculum.mjs',bundle:true,format:'esm'});
@@ -78,6 +82,8 @@ try {
       exact: false,
     })
     .waitFor();
+  // Completion notice precedes the asynchronous evidence refresh.
+  await page.getByText("75%", { exact: true }).nth(1).waitFor();
   assert.equal(await page.getByText("75%", { exact: true }).count(), 2);
   const cards = page.locator(".pilot-learner");
   assert.equal(await cards.count(), 2);

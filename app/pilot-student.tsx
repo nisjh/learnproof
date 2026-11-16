@@ -1,6 +1,8 @@
 "use client";
 import { useState } from "react";
 import { Field } from "./ui";
+// Legacy API projections combine different row shapes; keep this compatibility boundary explicit.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
 type R = Record<string, any>;
 export function PilotStudent({
   pilot,

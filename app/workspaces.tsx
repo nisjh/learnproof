@@ -1,6 +1,8 @@
 "use client";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Field, Chart, ParticipantTable, stageName, fmt } from "./ui";
+// Legacy API projections combine different row shapes; keep this compatibility boundary explicit.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
 type R = Record<string, any>;
 type Action = (a: string, d?: R, r?: boolean) => Promise<R>;
 const date = (n: number) => (n ? new Date(n).toLocaleString() : "No due date");
@@ -27,7 +29,7 @@ export function TeacherWorkspace({
     [copied, setCopied] = useState("");
   const s = data.selected,
     m = data.metrics;
-  const run = async (f: () => Promise<any>) => {
+  const run = async (f: () => Promise<unknown>) => {
     setBusy(true);
     setError("");
     try {
@@ -586,7 +588,7 @@ export function StudentWorkspace({
 }) {
   const [error, setError] = useState(""),
     [busy, setBusy] = useState(false);
-  const run = async (f: () => Promise<any>) => {
+  const run = async (f: () => Promise<unknown>) => {
     setBusy(true);
     setError("");
     try {
@@ -597,6 +599,11 @@ export function StudentWorkspace({
       setBusy(false);
     }
   };
+  const [clock, setClock] = useState(Date.now);
+  useEffect(() => {
+    const timer = setInterval(() => setClock(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, []);
   const s = data.session,
     as = data.attempts ?? [],
     reports = data.reports ?? [];
@@ -619,7 +626,7 @@ export function StudentWorkspace({
                 ? "delayed"
                 : "complete";
   const due = as.find((a: R) => a.stage === "immediate")?.retentionDue;
-  const waiting = next === "delayed" && due > Date.now();
+  const waiting = next === "delayed" && due > clock;
   const waitingReview =
     next === "practice" &&
     s?.workflow !== "self-paced" &&
@@ -628,7 +635,7 @@ export function StudentWorkspace({
     s &&
     ["baseline", "immediate", "delayed"].includes(next) &&
     s.workflow !== "self-paced" &&
-    (s.stage !== next || s.windowEnds < Date.now());
+    (s.stage !== next || s.windowEnds < clock);
   const latest = reports.filter((r: R) => !r.withheld).at(-1);
   const rows = latest?.rows ?? [];
   const concepts = Array.from(
@@ -770,7 +777,7 @@ export function StudentWorkspace({
               wait for your teacher to close the window.
             </p>
           )}
-          {[
+          {([
             [
               "Demonstrated in this check",
               (c: string) =>
@@ -787,7 +794,7 @@ export function StudentWorkspace({
               "Not Checked Yet",
               (c: string) => !rows.some((r: R) => r.concept === c),
             ],
-          ].map(([title, predicate]: any) => (
+          ] as const).map(([title, predicate]) => (
             <div key={title}>
               <h3>{title}</h3>
               <ul>

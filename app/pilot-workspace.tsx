@@ -1,6 +1,8 @@
 "use client";
-import { useEffect, useState } from "react";
+import { useEffect, useEffectEvent, useState } from "react";
 import { Field } from "./ui";
+// Legacy API projections combine different row shapes; keep this compatibility boundary explicit.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
 type R = Record<string, any>;
 type Api = (action: string, fields?: R, refresh?: boolean) => Promise<R>;
 const questionNames: Record<string, string> = {
@@ -75,9 +77,10 @@ export function PilotWorkspace({
     data.selected?.workflow === "adaptive" ? data.selected.id : undefined;
   const refresh = async () =>
     setState(await api("pilot-state", { sessionId: selected }, false));
+  const loadPilot = useEffectEvent(() => api("pilot-state", { sessionId: selected }, false));
   useEffect(() => {
     let live = true;
-    api("pilot-state", { sessionId: selected }, false)
+    loadPilot()
       .then((r) => {
         if (live) {
           setState(r);
@@ -93,7 +96,7 @@ export function PilotWorkspace({
       live = false;
     };
   }, [view, selected]);
-  const run = async (f: () => Promise<any>) => {
+  const run = async (f: () => Promise<unknown>) => {
     setBusy(true);
     setError("");
     setNotice("");
@@ -996,7 +999,7 @@ export function PilotWorkspace({
                         )}
                         <details>
                           <summary>
-                            Delete this learner's pilot evidence
+                            Delete this learner&apos;s pilot evidence
                           </summary>
                           <form
                             onSubmit={(e) => {

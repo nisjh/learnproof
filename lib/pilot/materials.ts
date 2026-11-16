@@ -75,7 +75,7 @@ export async function inspectPdf(name: string, base64: string) {
     const header = binary.slice(Math.max(0, m.index - 250), m.index);
     if (header.includes("/FlateDecode")) {
       try {
-        let data = binary.slice(re.lastIndex, end).replace(/[\r\n]+$/, "");
+        const data = binary.slice(re.lastIndex, end).replace(/[\r\n]+$/, "");
         extract(await inflate(Uint8Array.from(data, (c) => c.charCodeAt(0))));
       } catch {
         partial = true;

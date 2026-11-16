@@ -15,7 +15,7 @@ export async function POST(req: Request) {
     if (text.length > 64000)
       return Response.json({ error: "Request too large" }, { status: 413 });
     const s = new Service(env.DB! as D1Database, {
-      STAFF_INVITE: (env as any).STAFF_INVITE,
+      STAFF_INVITE: (env as { STAFF_INVITE?: string }).STAFF_INVITE,
     });
     const body = JSON.parse(text);
     if (!body || Array.isArray(body) || typeof body !== "object")

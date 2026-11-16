@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useEffectEvent, useRef, useState, type FormEvent } from "react";
 import {
   ArrowRight,
   ArrowUpRight,
@@ -9,7 +9,6 @@ import {
   Clock3,
   Download,
   FlaskConical,
-  GraduationCap,
   LayoutDashboard,
   LogOut,
   Plus,
@@ -22,7 +21,6 @@ import {
   Menu,
   X,
   Copy,
-  RotateCcw,
   CalendarDays,
   LockKeyhole,
 } from "lucide-react";
@@ -42,6 +40,8 @@ import { PilotWorkspace } from "./pilot-workspace";
 import { PilotStudent } from "./pilot-student";
 import { CheckWizard } from "./check-wizard";
 import { TeacherWorkspace, StudentWorkspace, ClassJoin } from "./workspaces";
+// Legacy API projections combine different row shapes; keep this compatibility boundary explicit.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
 type R = Record<string, any>;
 const date = (n: number) =>
   n ? new Date(n).toLocaleString() : "Not scheduled";
@@ -121,13 +121,21 @@ export default function App() {
       );
     return d;
   }
-  useEffect(() => {
+  const initialize = useEffectEvent(() => {
     const v = new URLSearchParams(window.location.search).get("view");
     if (v) setView(v);
-    const stored = sessionStorage.getItem("lp-demo-student");
-    if (stored) setCredentials(JSON.parse(stored));
-    load("").catch((e) => setError(e.message));
-  }, []);
+    try {
+      const stored = sessionStorage.getItem("lp-demo-student");
+      if (stored) setCredentials(JSON.parse(stored));
+    } catch {
+      // Stale or unavailable browser storage must not prevent loading the account.
+      setCredentials(null);
+    }
+    void load("").catch((e) => setError(e.message));
+  });
+  // Read browser-only URL/storage after hydration, then fetch the account once.
+  // eslint-disable-next-line react-hooks/set-state-in-effect
+  useEffect(() => { initialize(); }, []);
   async function api(action: string, fields: R = {}, refresh = true) {
     setBusy(true);
     setError("");
@@ -148,40 +156,43 @@ export default function App() {
       setBusy(false);
     }
   }
-  const [draftStatus, setDraftStatus] = useState("");
+  const pendingDraftSave = useRef<Promise<void>>(Promise.resolve());
+  const [savedAnswers, setSavedAnswers] = useState<R | null>(null);
+  const [failedAnswers, setFailedAnswers] = useState<R | null>(null);
+  const draftStatus = failedAnswers === answers
+    ? "Draft not saved — check your connection before leaving."
+    : savedAnswers === answers ? "Draft saved" : "Saving…";
   useEffect(() => {
     if (!assessment) return;
-    setDraftStatus("Saving…");
     const timer = setTimeout(() => {
-      fetch("/api/action", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          action: "save-draft",
-          stage: assessment.stage,
-          answers,
-        }),
-      })
-        .then(async (r) => {
-          if (!r.ok) throw Error();
-          setDraftStatus("Draft saved");
+      // Preserve edit order even when an earlier request is slow.
+      pendingDraftSave.current = pendingDraftSave.current
+        .catch(() => {})
+        .then(async () => {
+          const response = await fetch("/api/action", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ action: "save-draft", stage: assessment.stage, answers }),
+          });
+          if (!response.ok) throw Error("Draft could not be saved.");
+          setSavedAnswers(answers);
         })
-        .catch(() =>
-          setDraftStatus(
-            "Draft not saved — check your connection before leaving.",
-          ),
-        );
+        .catch(() => setFailedAnswers(answers));
     }, 600);
     return () => clearTimeout(timer);
   }, [answers, assessment]);
-  const safe = (f: () => Promise<any>) => {
+  const safe = (f: () => Promise<unknown>) => {
     void f().catch((e) => setError(e.message));
   };
   async function demo() {
     await api("pilot-demo", {}, false);
     setSid("");
     setCredentials(null);
-    sessionStorage.removeItem("lp-demo-student");
+    try {
+      sessionStorage.removeItem("lp-demo-student");
+    } catch {
+      // Demo creation uses the server session, not optional browser storage.
+    }
     await load("");
     go("pilot");
   }
@@ -457,7 +468,7 @@ export default function App() {
               : "TEACHER WORKSPACE"}
         </div>
         <nav>
-          {(student
+          {((student
             ? [
                 [LayoutDashboard, "student", "Home"],
                 [BookOpen, "learning", "My Learning"],
@@ -475,7 +486,7 @@ export default function App() {
                   [BookOpen, "materials", "Materials"],
                   [FlaskConical, "pilot", "Pilot / Demo"],
                 ]
-          ).map(([Icon, v, label]: any) => (
+          ) as [typeof LayoutDashboard, string, string][]).map(([Icon, v, label]) => (
             <button
               key={v}
               className={view === v ? "active" : ""}
@@ -1028,11 +1039,11 @@ export default function App() {
                             </div>
                             <Target size={20} />
                           </div>
-                          {Object.entries(m.misconceptions).length ? (
-                            Object.entries(m.misconceptions)
-                              .sort((a: any, b: any) => b[1] - a[1])
+                          {Object.entries(m.misconceptions as Record<string, number>).length ? (
+                            Object.entries(m.misconceptions as Record<string, number>)
+                              .sort((a, b) => b[1] - a[1])
                               .slice(0, 4)
-                              .map(([name, n]: any) => (
+                              .map(([name, n]) => (
                                 <div className="misconception" key={name}>
                                   <div>
                                     <strong>{name}</strong>
@@ -1734,8 +1745,8 @@ export default function App() {
           </p>
           <h2>Concepts to revisit</h2>
           <ul>
-            {Object.entries(m.misconceptions)
-              .sort((a: any, b: any) => b[1] - a[1])
+            {Object.entries(m.misconceptions as Record<string, number>)
+              .sort((a, b) => b[1] - a[1])
               .slice(0, 5)
               .map(([concept, n]) => (
                 <li key={concept}>
@@ -2104,7 +2115,7 @@ export default function App() {
                   independent checks.
                 </p>
                 <div className="material-grid">
-                  {Object.entries(data?.materials ?? {}).map(([c, t]: any) => (
+                  {Object.entries((data?.materials ?? {}) as Record<string, string>).map(([c, t]) => (
                     <article key={c}>
                       <h3>{c}</h3>
                       <p>{t}</p>

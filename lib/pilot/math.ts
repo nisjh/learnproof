@@ -57,8 +57,7 @@ export function polynomial(raw: string): {
   if (tokens.join("") !== s || !tokens.length || tokens.length > 100)
     throw Error("Unsupported notation");
   let i = 0,
-    depth = 0,
-    factored = false;
+    depth = 0;
   const decimal = (v: string) => {
     const [a, b = ""] = v.split(".");
     if (a.length + b.length > 12) throw Error("Number too long");
@@ -96,7 +95,6 @@ export function polynomial(raw: string): {
       if (t === "*") {
         i++;
         const b = unary();
-        if (a.length === 2 && b.length === 2) factored = true;
         a = times(a, b);
       } else if (t === "/") {
         i++;
@@ -106,7 +104,6 @@ export function polynomial(raw: string): {
         a = a.map((v) => mul(v, q(b[0].d, b[0].n)));
       } else if (t === "(" || t === "x" || /^\d/.test(t)) {
         const b = unary();
-        if (a.length === 2 && b.length === 2) factored = true;
         a = times(a, b);
       } else break;
     }
@@ -130,7 +127,7 @@ export function polynomial(raw: string): {
 }
 export function rootSet(raw: string): string[] {
   if (raw.length > 200) throw Error("Input too long");
-  let s = raw
+  const s = raw
     .trim()
     .replace(/[−–]/g, "-")
     .replace(/^\{/, "")

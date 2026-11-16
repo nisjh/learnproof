@@ -7,6 +7,9 @@ const eslintConfig = defineConfig([
   ...nextTs,
   globalIgnores([
     "dist/**",
+    "**/.next/**",
+    // Generated copies of the root frontend; lint the originals once.
+    "vercel/app/{page,ui,layout,check-wizard,workspaces,pilot-workspace,pilot-student}.tsx",
     ".vinext/**",
     ".wrangler/**",
     ".sites-runtime/**",

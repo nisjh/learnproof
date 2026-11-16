@@ -10,6 +10,8 @@ import {
   numberValue,
   type Question,
 } from "./content";
+// Legacy SQL/API projections vary by query; concrete scalar and decision types are narrowed at use sites.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Row = Record<string, any>;
 export class HttpError extends Error {
   constructor(
@@ -76,13 +78,13 @@ export class Service {
     public db: D1Database,
     public config: { STAFF_INVITE?: string } = {},
   ) {}
-  async one(sql: string, ...v: any[]): Promise<Row | null> {
+  async one(sql: string, ...v: unknown[]): Promise<Row | null> {
     return this.db
       .prepare(sql)
       .bind(...v)
       .first();
   }
-  async all(sql: string, ...v: any[]): Promise<Row[]> {
+  async all(sql: string, ...v: unknown[]): Promise<Row[]> {
     return (
       await this.db
         .prepare(sql)
@@ -90,7 +92,7 @@ export class Service {
         .all()
     ).results as Row[];
   }
-  async run(sql: string, ...v: any[]) {
+  async run(sql: string, ...v: unknown[]) {
     return this.db
       .prepare(sql)
       .bind(...v)
@@ -1165,7 +1167,7 @@ export class Service {
         reports.push({
           stage: a.stage,
           score: a.score,
-          brier: brier(rows as any),
+          brier: brier(rows as { correct: number; confidence: number }[]),
           mode: a.mode,
           rows: rows.map((r) => ({
             ...r,
@@ -1298,7 +1300,7 @@ export class Service {
           outcomes.flatMap((o) => (o.delayed === undefined ? [] : [o.delayed])),
         ),
         gain: estimate(paired.map((o) => o.delayed - o.baseline)),
-        brier: brier(rows.filter((r) => r.study_group === group) as any),
+        brier: brier(rows.filter((r) => r.study_group === group) as { correct: number; confidence: number }[]),
       };
     });
     const misconceptions: Record<string, number> = {};
@@ -1356,7 +1358,7 @@ export class Service {
         completed,
         active: ps.filter((p) => as.some((a) => a.participant_id === p.id))
           .length,
-        brier: brier(rows as any),
+        brier: brier(rows as { correct: number; confidence: number }[]),
         satisfaction: mean(
           ps.filter((p) => p.rating !== null).map((p) => p.rating),
         ),
@@ -1461,7 +1463,7 @@ export class Service {
     const keys = out.length
       ? Object.keys(out[0])
       : ["data_type", "participant_code", "stage", "missing_assessment"];
-    const cell = (v: any) => {
+    const cell = (v: unknown) => {
       let t = String(v ?? "");
       if (/^[=+\-@\t\r]/.test(t) && typeof v !== "number") t = "'" + t;
       return '"' + t.replaceAll('"', '""') + '"';

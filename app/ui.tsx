@@ -12,8 +12,10 @@ import {
   Sparkles,
   Target,
 } from "lucide-react";
+// Legacy API projections combine different row shapes; keep this compatibility boundary explicit.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
 type R = Record<string, any>;
-export const fmt = (n: any, suffix = "") =>
+export const fmt = (n: number | null | undefined, suffix = "") =>
   n === null || n === undefined ? "—" : `${Math.round(n * 100) / 100}${suffix}`;
 export const stageName: Record<string, string> = {
   baseline: "Baseline",
@@ -22,6 +24,8 @@ export const stageName: Record<string, string> = {
 };
 export function Logo() {
   return (
+    // A full navigation resets the app's in-memory workspace and session selection.
+    // eslint-disable-next-line @next/next/no-html-link-for-pages
     <a href="/" className="logo" aria-label="LearnProof home">
       <span className="logo-icon">
         <Check size={20} strokeWidth={3} />
@@ -327,7 +331,7 @@ export function Landing({
             </p>
           </div>
           <div className="steps">
-            {[
+            {([
               [
                 BookOpen,
                 "01",
@@ -352,7 +356,7 @@ export function Landing({
                 "Reassess independently",
                 "Use unfamiliar questions without hints. Keep delayed external assessments separate.",
               ],
-            ].map(([Icon, n, t, d]: any) => (
+            ] as const).map(([Icon, n, t, d]) => (
               <article className="step" key={n}>
                 <div className="step-top">
                   <Icon size={24} />

@@ -1935,18 +1935,19 @@ progress::-webkit-progress-value {
     padding-right: 23px;
   }
   .public-nav {
-    height: 73px;
-    padding: 0 22px;
+    min-height: 73px;
+    height: auto;
+    padding: 16px 22px;
     gap: 12px;
+    flex-wrap: wrap;
   }
   .logo {
     font-size: 22px;
   }
   .public-nav .nav-actions {
+    width: 100%;
+    justify-content: space-between;
     gap: 10px;
-  }
-  .nav-actions > .text-button {
-    display: none;
   }
   .hero {
     padding-top: 45px;

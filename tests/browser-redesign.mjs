@@ -23,6 +23,20 @@ const out = process.cwd() + "/outputs/redesign/";
 mkdirSync(out, { recursive: true });
 const base = process.env.TEST_URL ?? "http://127.0.0.1:5173";
 if (!/^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/.test(base)) throw Error("Local QA only");
+// A corrupt optional demo cache must not prevent real account loading.
+await context.addInitScript(() => sessionStorage.setItem("lp-demo-student", "{broken"));
+const storageContext = await browser.newContext();
+await storageContext.addInitScript(() => {
+  Object.defineProperty(window, "sessionStorage", { get() { throw new Error("Storage unavailable"); } });
+});
+const storagePage = await storageContext.newPage();
+storagePage.on("pageerror", (e) => errors.push(e.message));
+const storageState = storagePage.waitForResponse((r) => r.url() === base + "/api/state" && r.ok());
+await storagePage.goto(base + "/?view=register");
+await storageState;
+await storagePage.getByRole("button", { name: "Create account", exact: true }).waitFor();
+await storageContext.close();
+console.log("STORAGE_UNAVAILABLE_RECOVERY_PASS");
 const started = Date.now();
 const email = `ux-${Date.now()}@example.test`;
 await page.goto(base + "/?view=register");
@@ -31,6 +45,7 @@ await page
   .getByLabel("Password", { exact: true })
   .fill("test-only-long-password");
 await page.getByRole("button", { name: "Create account", exact: true }).click();
+console.log("CORRUPT_STORAGE_RECOVERY_PASS");
 await page.getByRole("button", { name: "Classes", exact: true }).click();
 await page.getByRole("heading", { name: "Create your first class" }).waitFor();
 await page
@@ -44,6 +59,29 @@ await page.getByRole("button", { name: "+ Create Check", exact: true }).click();
 await page
   .getByRole("heading", { name: "What do you want students to understand?" })
   .waitFor();
+await page.getByText("Draft saved to your account.", { exact: true }).waitFor();
+const wizardReleases = [], wizardArrivals = [];
+const wizardArrived = [0, 1].map((i) => new Promise((resolve) => { wizardArrivals[i] = resolve; }));
+let wizardSave = 0;
+const holdWizardSaves = async (route) => {
+  if (route.request().postDataJSON()?.action !== "save-check-draft") return route.continue();
+  const index = wizardSave++;
+  if (index > 1) return route.continue();
+  await new Promise((resolve) => { wizardReleases[index] = resolve; wizardArrivals[index](); });
+  await route.continue();
+};
+await page.route("**/api/action", holdWizardSaves);
+await page.getByLabel("Check name", { exact: true }).fill("Temporary draft title");
+await wizardArrived[0];
+await page.getByLabel("Check name", { exact: true }).fill("Quadratics: understanding check");
+wizardReleases[0]();
+await wizardArrived[1];
+assert.equal(await page.getByText("Draft saved to your account.", { exact: true }).count(), 0);
+await page.getByText("Saving draft…", { exact: true }).waitFor();
+wizardReleases[1]();
+await page.getByText("Draft saved to your account.", { exact: true }).waitFor();
+await page.unroute("**/api/action", holdWizardSaves);
+console.log("WIZARD_LATEST_DRAFT_STATUS_PASS");
 await page.screenshot({ path: out + "wizard-focus.png", fullPage: true });
 await page.getByRole("button", { name: "Continue", exact: true }).click();
 await page.getByText("Choose and review questions", { exact: true }).waitFor();
@@ -147,6 +185,34 @@ async function complete(stage, wrong = false) {
       .click();
     if (i === 0 && stage === "baseline") {
       await student.getByText("Draft saved", { exact: true }).waitFor();
+      // Hold two real local saves: the older acknowledgement must not mark newer edits saved.
+      const releases = [], arrivals = [];
+      const arrived = [0, 1].map((i) => new Promise((resolve) => { arrivals[i] = resolve; }));
+      let saveIndex = 0;
+      const holdSaves = async (route) => {
+        if (route.request().postDataJSON()?.action !== "save-draft") return route.continue();
+        const index = saveIndex++;
+        if (index > 1) return route.continue();
+        await new Promise((resolve) => { releases[index] = resolve; arrivals[index](); });
+        await route.continue();
+      };
+      await student.route("**/api/action", holdSaves);
+      await student.locator("#confidence").fill("25");
+      await arrived[0];
+      await student.locator("#confidence").fill("75");
+      await student.waitForTimeout(800); // The second debounce has elapsed while save one is held.
+      assert.equal(saveIndex, 1, "Draft saves must preserve edit order");
+      const olderResponse = student.waitForResponse((r) => r.request().postData()?.includes('"save-draft"') && r.ok());
+      releases[0]();
+      await olderResponse;
+      await arrived[1];
+      await student.waitForTimeout(100); // Allow the acknowledgement render before asserting.
+      await student.getByText("Saving…", { exact: true }).waitFor();
+      assert.equal(await student.getByText("Draft saved", { exact: true }).count(), 0);
+      releases[1]();
+      await student.getByText("Draft saved", { exact: true }).waitFor();
+      await student.unroute("**/api/action", holdSaves);
+      console.log("LATEST_DRAFT_STATUS_PASS");
       await student.reload();
       await student
         .getByRole("button", { name: "Start Check", exact: true })
@@ -217,13 +283,16 @@ execFileSync(
     "--persist-to",
     process.env.TEST_PERSIST_PATH ?? ".wrangler/redesign-qa",
     "--command",
-    `UPDATE participants SET review_started=1 WHERE session_id='${assignment.selected.id}'; UPDATE attempts SET retention_due=1 WHERE participant_id IN (SELECT id FROM participants WHERE session_id='${assignment.selected.id}') AND stage='immediate';`,
+    `UPDATE participants SET review_started=1 WHERE session_id='${assignment.selected.id}'; UPDATE attempts SET retention_due=(unixepoch('now') * 1000 + 10000) WHERE participant_id IN (SELECT id FROM participants WHERE session_id='${assignment.selected.id}') AND stage='immediate';`,
   ],
   { stdio: "pipe" },
 );
 await student
   .getByRole("button", { name: "Finish review", exact: true })
   .click();
+await student.getByRole("heading", { name: "Retention check scheduled", exact: true }).waitFor();
+await student.getByRole("button", { name: "Start Check", exact: true }).waitFor({ timeout: 15000 });
+console.log("RETENTION_UNLOCK_WITHOUT_RELOAD_PASS");
 await student.getByRole("button", { name: "Start Check", exact: true }).click();
 await complete("delayed");
 await student

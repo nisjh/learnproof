@@ -1294,6 +1294,11 @@ await test("Classroom enrollment: two ordinary accounts join one class and compl
   const sequences = e.learners.map((l) =>
     l.decisionHistory.filter((d) => d.item_id).map((d) => d.item_id),
   );
+  for (const learner of e.learners) {
+    const sequence = learner.decisionHistory.map((d) => d.sequence);
+    assert.ok(sequence.every(Number.isInteger), "Evidence retains issued decision sequence numbers");
+    assert.deepEqual(sequence, [...sequence].sort((a, b) => a - b));
+  }
   assert.ok(sequences[0].includes("ps1") && !sequences[0].includes("pz1"));
   assert.ok(sequences[1].includes("pz1") && !sequences[1].includes("ps1"));
   assert.deepEqual(
