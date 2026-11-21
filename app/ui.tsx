@@ -1,5 +1,5 @@
 "use client";
-import { useId, cloneElement, isValidElement, type ReactElement } from "react";
+import { useId, useState, cloneElement, isValidElement, type ReactElement } from "react";
 import {
   ArrowRight,
   ArrowUpRight,
@@ -201,6 +201,82 @@ export function ParticipantTable({
     </div>
   );
 }
+const starterQuestions = [
+  {
+    expression: "x² + 5x + 6", spoken: "x squared plus 5 x plus 6",
+    hint: "Look for two numbers whose product is 6 and whose sum is 5.",
+    choices: [
+      { answer: "(x + 2)(x + 3)", correct: true, feedback: "Correct. 2 × 3 = 6 and 2 + 3 = 5. Expanding the brackets gives x² + 5x + 6." },
+      { answer: "(x − 2)(x − 3)", correct: false, feedback: "Check the signs. These brackets give x² − 5x + 6. The constant is right, but the middle term needs to be +5x." },
+      { answer: "(x + 1)(x + 6)", correct: false, feedback: "Check the middle term. 1 × 6 = 6, but 1 + 6 = 7. These brackets give x² + 7x + 6." },
+      { answer: "(x + 2)(x − 3)", correct: false, feedback: "Check both terms. 2 × (−3) = −6 and 2 + (−3) = −1. These brackets give x² − x − 6." },
+    ],
+  },
+  {
+    expression: "x² − x − 12", spoken: "x squared minus x minus 12",
+    hint: "The numbers must multiply to −12 and add to −1. They need opposite signs.",
+    choices: [
+      { answer: "(x − 3)(x + 4)", correct: false, feedback: "The product is −12, but −3 + 4 = +1. This gives +x in the middle; you need −x." },
+      { answer: "(x − 4)(x + 3)", correct: true, feedback: "Correct. (−4) × 3 = −12 and −4 + 3 = −1. Expanding gives x² − x − 12." },
+      { answer: "(x − 6)(x + 2)", correct: false, feedback: "The product is −12, but −6 + 2 = −4. These brackets give x² − 4x − 12." },
+      { answer: "(x − 4)(x − 3)", correct: false, feedback: "Two negative numbers multiply to +12. You need −12, so the two signs must be different." },
+    ],
+  },
+  {
+    expression: "x² − 6x + 9", spoken: "x squared minus 6 x plus 9",
+    hint: "Look for two numbers that multiply to 9 and add to −6. The same number can appear twice.",
+    choices: [
+      { answer: "(x + 3)(x + 3)", correct: false, feedback: "The constant is 9, but 3 + 3 = +6. The middle term needs to be −6x, so check the signs." },
+      { answer: "(x − 1)(x − 9)", correct: false, feedback: "The product is 9, but −1 + (−9) = −10. You need a pair that adds to −6." },
+      { answer: "(x − 3)(x − 3)", correct: true, feedback: "Correct. (−3) × (−3) = 9 and −3 + (−3) = −6. This is also written (x − 3)²." },
+      { answer: "(x − 3)(x + 3)", correct: false, feedback: "These brackets give x² − 9: the x terms cancel. You need a −6x middle term and a +9 constant." },
+    ],
+  },
+];
+
+function FactoringStarter() {
+  // Deliberately memory-only: no identity, storage, analytics, or API calls.
+  const [index, setIndex] = useState(0);
+  const [selected, setSelected] = useState<number | null>(null);
+  const [showHint, setShowHint] = useState(false);
+  const question = starterQuestions[index];
+  const result = selected === null ? null : question.choices[selected];
+  const next = () => {
+    setIndex((index + 1) % starterQuestions.length);
+    setSelected(null);
+    setShowHint(false);
+  };
+  return (
+    <section className="starter wrap" aria-labelledby="starter-heading">
+      <div className="starter-intro">
+        <div className="eyebrow">TRY IT NOW · NO SIGN-IN</div>
+        <h1 id="starter-heading">Start with one quadratic.</h1>
+        <p>Choose a factorisation. See why it works, or what to try next.</p>
+      </div>
+      <div className="starter-card">
+        <div className="starter-topline"><span>FACTORING PRACTICE</span><span>Question {index + 1} of {starterQuestions.length}</span></div>
+        <h2 className="starter-expression" aria-label={question.spoken}>{question.expression}</h2>
+        <div className="starter-choices" role="group" aria-label="Choose the matching factorisation">
+          {question.choices.map((choice, choiceIndex) => (
+            <button key={choice.answer} className={`starter-choice${selected === choiceIndex ? choice.correct ? " is-correct" : " needs-review" : ""}`} aria-pressed={selected === choiceIndex} onClick={() => setSelected(choiceIndex)}>
+              {choice.answer}
+            </button>
+          ))}
+        </div>
+        <div className="starter-feedback" role="status" aria-live="polite" aria-atomic="true">
+          {result && <p className={result.correct ? "correct" : "review"}>{result.feedback}{!result.correct && " Try another pair."}</p>}
+        </div>
+        <div className="starter-actions">
+          <button className="text-button" aria-expanded={showHint} aria-controls="starter-hint" onClick={() => setShowHint(!showHint)}>{showHint ? "Hide hint" : "Need a hint?"}</button>
+          {result?.correct && <button className="button small" onClick={next}>{index === starterQuestions.length - 1 ? "Practice again" : "Next question"}<ArrowRight size={16} aria-hidden="true" /></button>}
+        </div>
+        <p id="starter-hint" className="starter-hint" hidden={!showHint}>{question.hint}</p>
+        <p className="starter-privacy">Just a quick practice. Your choices stay on this page and disappear when you leave or reload.</p>
+      </div>
+    </section>
+  );
+}
+
 export function Landing({
   go,
   demo,
@@ -212,6 +288,7 @@ export function Landing({
 }) {
   return (
     <>
+      <aside aria-label="AIWISE organization and community">
       <a className="aiwise-banner" href="https://aiwise-network.vercel.app/">
         <span className="aiwise-banner-inner">
           <span className="aiwise-brand">
@@ -225,6 +302,7 @@ export function Landing({
           <span className="aiwise-banner-link">Explore the community <ArrowUpRight size={17} aria-hidden="true" /></span>
         </span>
       </a>
+      </aside>
       <header className="public-nav">
         <Logo />
         <nav>
@@ -242,76 +320,10 @@ export function Landing({
         </div>
       </header>
       <main>
-        <section className="hero wrap">
-          <div className="hero-copy">
-            <div className="eyebrow">
-              <span className="dot" /> LEARNING THAT LASTS
-            </div>
-            <h1>
-              Prove learning.
-              <br />
-              <span>Not just answers.</span>
-            </h1>
-            <p>
-              Understand the evidence behind a factoring error. Confirm possible misconceptions, choose targeted practice, and reassess with unfamiliar questions.
-            </p>
-            <div className="hero-buttons">
-              <button className="button" onClick={() => go("register")}>
-                Create teacher account <ArrowRight size={17} />
-              </button>
-              <button
-                className="button secondary"
-                onClick={demo}
-                disabled={busy}
-              >
-                {busy ? "Preparing your workspace…" : "Explore Demo"}
-              </button>
-            </div>
-            <div className="hero-note">
-              <ShieldCheck size={16} /> Built for learning. Never for catching
-              students out.
-            </div>
-          </div>
-          <div className="hero-visual">
-            <div className="mini-top">
-              <span>
-                <span className="mini-logo">✓</span> LEARNING, MADE VISIBLE
-              </span>
-              <Chip tone="teal">Synthetic example</Chip>
-            </div>
-            <div className="mini-heading">
-              <div>
-                <small>MATHEMATICS / QUADRATICS</small>
-                <h3>More than a right answer.</h3>
-              </div>
-              <div className="mini-target">
-                <Target size={27} />
-              </div>
-            </div>
-            <Chart
-              stages={[
-                { stage: "baseline", score: 40 },
-                { stage: "immediate", score: 80 },
-                { stage: "delayed", score: 70 },
-              ]}
-            />
-            <div className="insight">
-              <span className="insight-icon">
-                <Sparkles size={18} />
-              </span>
-              <div>
-                <strong>A next step, not a final label.</strong>
-                <p>Revisit signs and roots with a retrieval check.</p>
-              </div>
-              <ArrowRight size={17} />
-            </div>
-            <div className="floating-note">
-              <CheckCircle2 size={21} />
-              <span>
-                Check again in <strong>7 days</strong>
-              </span>
-            </div>
-          </div>
+        <FactoringStarter />
+        <section className="starter-paths wrap" aria-label="Continue with LearnProof">
+          <div><strong>Joining a class?</strong><p>Open your teacher’s check with your class code.</p><button className="text-button" onClick={() => go("join")}>Enter class code <ArrowRight size={15} aria-hidden="true" /></button></div>
+          <div><strong>Teaching with LearnProof?</strong><p>Create checks and review your class’s learning evidence.</p><button className="text-button" onClick={() => go("register")}>Create teacher account <ArrowRight size={15} aria-hidden="true" /></button><button className="text-button" onClick={demo} disabled={busy}>{busy ? "Preparing your workspace…" : "Explore Demo"}</button></div>
         </section>
         <div className="principles wrap">
           <span>Designed for Grades 9–12</span>

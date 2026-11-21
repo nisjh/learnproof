@@ -2653,3 +2653,46 @@ th,
 @media (max-width: 760px) {
   .aiwise-about { flex-direction: column; align-items: flex-start; gap: 12px; }
 }
+
+/* Anonymous starter: answers exist only in component memory. */
+.starter { padding-top: 30px; padding-bottom: 32px; }
+.starter-intro { max-width: 760px; margin: 0 auto 20px; }
+.starter-intro h1 { margin: 9px 0; font-size: clamp(27px, 3vw, 38px); line-height: 1.15; letter-spacing: -1.2px; }
+.starter-intro > p { margin: 0; color: #53647a; line-height: 1.5; }
+.starter-card { max-width: 760px; margin: auto; padding: 24px 28px; border: 1px solid #cedce8; border-radius: 18px; background: #fff; box-shadow: 0 12px 40px #10233408; }
+.starter-topline { display: flex; justify-content: space-between; gap: 12px; color: #53647a; font-size: 12px; font-weight: 600; }
+.starter-expression { font-size: clamp(30px, 4vw, 42px); line-height: 1.25; margin: 22px 0; letter-spacing: -.8px; }
+.starter-choices { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.starter-choice { min-height: 54px; padding: 12px; border: 1px solid #b8cadb; border-radius: 9px; background: #f8fafc; color: #17304b; font: inherit; font-size: 18px; font-weight: 600; cursor: pointer; }
+.starter-choice:hover { background: #edf3f8; border-color: #587a9c; }
+.starter-choice.is-correct { border: 2px solid #247061; background: #eaf6f0; }
+.starter-choice.needs-review { border: 2px solid #93602c; background: #fff6e9; }
+.starter-choice:focus-visible, .starter-actions button:focus-visible { outline: 3px solid #3377ae; outline-offset: 3px; }
+.starter-feedback p { padding: 14px 16px; margin: 16px 0 0; border-radius: 8px; line-height: 1.6; }
+.starter-feedback .correct { background: #eaf6f0; color: #164e40; }
+.starter-feedback .review { background: #fff6e9; color: #69451e; }
+.starter-actions { display: flex; justify-content: space-between; align-items: center; gap: 12px; min-height: 44px; margin-top: 12px; }
+.starter-actions .text-button { min-height: 44px; }
+.starter-hint { padding: 12px 14px; background: #edf3f8; border-radius: 8px; line-height: 1.6; margin: 8px 0; }
+.starter-privacy { color: #53647a; font-size: 12px; line-height: 1.5; margin: 12px 0 0; }
+.starter-paths { display: grid; grid-template-columns: 1fr 1fr; gap: 32px; padding-top: 16px; padding-bottom: 38px; }
+.starter-paths > div { padding: 20px 0; border-top: 1px solid var(--line); }
+.starter-paths p { color: #53647a; font-size: 14px; line-height: 1.6; margin: 8px 0; }
+.starter-paths .text-button { min-height: 44px; margin-right: 24px; }
+@media (max-width: 650px) {
+  .starter { padding-top: 22px; padding-bottom: 20px; }
+  .starter-intro { margin-bottom: 16px; }
+  .starter-intro .eyebrow { font-size: 10px; }
+  .starter-intro > p { font-size: 13px; }
+  .starter-card { padding: 18px 16px; border-radius: 12px; }
+  .starter-topline { font-size: 10px; }
+  .starter-expression { margin: 16px 0; }
+  .starter-choices { gap: 8px; }
+  .starter-choice { min-height: 48px; font-size: 15px; padding: 10px 6px; }
+  .starter-privacy { font-size: 11px; margin-top: 8px; }
+  .starter-feedback p { font-size: 14px; }
+  .starter-paths { grid-template-columns: 1fr; gap: 0; padding-bottom: 20px; }
+}
+
+/* Keep supporting homepage text readable at its small display size. */
+.principles, .step-top > span, .limitations > p { color: #53647a; }
