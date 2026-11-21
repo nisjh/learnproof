@@ -9,21 +9,28 @@ export function CheckWizard({
   api,
   onAssigned,
   busy,
+  authenticated = true,
+  initialDraft,
+  onDraftChange,
+  authentication,
 }: {
   data: R;
   api: (a: string, d?: R, r?: boolean) => Promise<R>;
   onAssigned: (id: string) => Promise<void>;
   busy: boolean;
+  authenticated?: boolean;
+  initialDraft?: R | null;
+  onDraftChange?: (draft: R) => void;
+  authentication?: React.ReactNode;
 }) {
   const [step, setStep] = useState(0),
     [started] = useState(Date.now),
-    [bank, setBank] = useState<R[]>([]),
     [error, setError] = useState("");
-  const [draft, setDraft] = useState<R>({
+  const [draft, setDraft] = useState<R>(() => initialDraft ?? ({
     classId: data.classes[0]?.id ?? "",
-    name: "Quadratics: understanding check",
-    objective:
-      "Solve quadratic equations and explain the relationship between factors and roots.",
+    className: "",
+    name: "",
+    objective: "",
     checkType: "full",
     questions: [],
     mode: "unsupervised",
@@ -34,46 +41,45 @@ export function CheckWizard({
       "No outside help during checks. Learning resources, including AI, are allowed between checks.",
     due: "",
     reviewed: false,
-  });
+  }));
   const [preview, setPreview] = useState(false),
-    [ready, setReady] = useState(false);
+    [ready, setReady] = useState(!authenticated);
+  const [savedConflict, setSavedConflict] = useState<R | null>(null);
+  const rememberDraft = useEffectEvent(() => onDraftChange?.(draft));
+  useEffect(() => { rememberDraft(); }, [draft]);
   const pendingSave = useRef<Promise<void>>(Promise.resolve());
   const [savedDraft, setSavedDraft] = useState<R | null>(null);
   const [failedDraft, setFailedDraft] = useState<R | null>(null);
-  const draftStatus = !ready ? "Loading draft…" : failedDraft === draft
+  const draftStatus = !authenticated ? "Unsaved draft — kept only on this page until you sign in. Reloading clears it." : !ready ? "Loading draft…" : failedDraft === draft
     ? "Draft not saved. Check your connection before leaving."
     : savedDraft === draft ? "Draft saved to your account." : "Saving draft…";
   const loadTemplates = useEffectEvent(() => api("templates", {}, false));
   useEffect(() => {
     let active = true;
+    if (!authenticated) return;
     loadTemplates()
       .then((r) => {
         if (!active) return;
-        setBank(r.questions);
-        const saved = r.draft;
-        if (saved) {
+        if (r.authoringVersion !== "generic-retention-v1") {
+          setError("Teacher authoring is awaiting its compatible backend update. Your draft has not been published.");
+          return;
+        }
+        if (r.draft) {
           try {
-            setDraft(JSON.parse(saved));
-          } catch {
-            setError("Saved draft could not be read. Start a new check.");
-          }
-        } else
-          setDraft((d) => ({
-            ...d,
-            questions: r.questions.filter(
-              (q: R) =>
-                q.stage !== "practice" && Number(q.id.split("-").pop()) <= 5,
-            ),
-          }));
+            const saved = JSON.parse(r.draft);
+            if (initialDraft) { setSavedConflict(saved); return; }
+            setDraft(saved);
+          } catch { setError("Saved draft could not be read. Start a new check."); }
+        }
         setReady(true);
       })
       .catch((e) => setError(e.message));
     return () => {
       active = false;
     };
-  }, []);
+  }, [authenticated, initialDraft]);
   useEffect(() => {
-    if (!ready) return;
+    if (!ready || !authenticated) return;
     const timer = setTimeout(() => {
       pendingSave.current = pendingSave.current
         .catch(() => {})
@@ -91,7 +97,7 @@ export function CheckWizard({
         });
     }, 500);
     return () => clearTimeout(timer);
-  }, [draft, ready]);
+  }, [draft, ready, authenticated]);
   const update = (d: R) =>
     setDraft((old) => ({ ...old, ...d, reviewed: false }));
   const stages =
@@ -101,23 +107,23 @@ export function CheckWizard({
         ? ["immediate"]
         : ["baseline", "immediate", "delayed"];
   const questions = draft.questions.filter((q: R) => stages.includes(q.stage));
-  const edit = (id: string, field: string, value: string | string[]) =>
+  const edit = (id: string, field: string, value: unknown) =>
     update({
       questions: draft.questions.map((q: R) =>
-        q.id === id ? { ...q, [field]: value } : q,
+        q.id === id ? { ...q, [field]: value, ...(field === "answer" ? { patterns: Object.fromEntries(Object.entries(q.patterns ?? {}).filter(([key]) => key !== value)) } : {}) } : q,
       ),
     });
   const next = () => {
     setError("");
     if (
       step === 0 &&
-      (!draft.classId || !draft.name.trim() || !draft.objective.trim())
+      ((authenticated ? !draft.classId : !draft.className?.trim()) || !draft.name.trim() || !draft.objective.trim())
     ) {
       setError("Choose a class and complete the name and objective.");
       return;
     }
-    if (step === 1 && draft.questions.length === 0) {
-      setError("Choose questions before continuing.");
+    if (step === 1 && stages.some((stage) => !questions.some((q: R) => q.stage === stage))) {
+      setError("Write at least one question for each required assessment stage.");
       return;
     }
     setStep(step + 1);
@@ -151,21 +157,14 @@ export function CheckWizard({
           {error}
         </p>
       )}
+      {savedConflict && <section className="alert" role="status"><p>You already have a saved account draft. Choose which one to continue before saving.</p><button className="button secondary" onClick={() => { setDraft(savedConflict); setSavedConflict(null); setReady(true); }}>Resume saved account draft</button><button className="button" onClick={() => { setSavedConflict(null); setReady(true); }}>Use this page’s draft instead</button></section>}
       {step === 0 && (
         <>
-          <Field label="Class">
-            <select
-              value={draft.classId}
-              onChange={(e) => update({ classId: e.target.value })}
-            >
-              <option value="">Choose a class</option>
-              {data.classes.map((c: R) => (
-                <option key={c.id} value={c.id}>
-                  {c.name}
-                </option>
-              ))}
-            </select>
-          </Field>
+          {authenticated && data.classes.length > 0 && <Field label="Class"><select value={draft.classId} onChange={(e) => update({ classId: e.target.value })}><option value="">Choose a class</option>{data.classes.map((c: R) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></Field>}
+          {(!authenticated || !draft.classId) && <div className="class-setup">
+            <Field label="Class name"><input value={draft.className ?? ""} maxLength={100} placeholder="e.g. Year 8 Science" onChange={(e) => update({ className: e.target.value })} /></Field>
+            {authenticated && <button className="button secondary" disabled={busy || !ready || !draft.className?.trim()} onClick={async () => { try { const r = await api("create-class", { name: draft.className }); update({ classId: r.id }); } catch (e) { setError((e as Error).message); } }}>Create class</button>}
+          </div>}
           <Field label="Check name">
             <input
               value={draft.name}
@@ -173,14 +172,6 @@ export function CheckWizard({
               onChange={(e) => update({ name: e.target.value })}
             />
           </Field>
-          <div className="grid-two">
-            <Field label="Subject">
-              <input value="Mathematics" readOnly />
-            </Field>
-            <Field label="Topic">
-              <input value="Quadratic equations" readOnly />
-            </Field>
-          </div>
           <Field label="Learning objective">
             <textarea
               value={draft.objective}
@@ -189,10 +180,9 @@ export function CheckWizard({
             />
           </Field>
           <p className="fine">
-            This template supports numeric answers, roots and multiple choice.
-            Questions use deterministic scoring; teachers review their
-            educational suitability.
+            Any subject, using teacher-authored multiple-choice or numeric questions. Answer keys are scored automatically; explanations and essays are not assessed. Review question accuracy and suitability yourself.
           </p>
+          {!authenticated && authentication}
         </>
       )}
       {step === 1 && (
@@ -208,13 +198,15 @@ export function CheckWizard({
           >
             {preview ? "Show answers and editing" : "Preview student questions"}
           </button>
-          {["baseline", "immediate", "delayed"].map((stage) => (
+          {stages.map((stage) => (
             <section key={stage} className="question-group">
               <h3>{stageName[stage]}</h3>
+              {stage === "immediate" && <p className="fine">Map distinct wrong options to your own misconception labels. A match records an evidence signal, not a confirmed diagnosis.</p>}
+              {stage === "delayed" && <p className="fine">Write new questions for the later retention check. Include a shared question for every concept, then separate items for each Verification misconception. Unmapped or absent evidence gets the shared path.</p>}
               {draft.questions
                 .filter((q: R) => q.stage === stage)
                 .map((q: R) => (
-                  <details key={q.id} className="question-editor">
+                  <details key={q.id} className="question-editor" open={!q.prompt}>
                     <summary>
                       {q.concept} · {q.prompt}
                     </summary>
@@ -238,28 +230,15 @@ export function CheckWizard({
                           />
                         </Field>
                         <Field label="Concept">
-                          <select
-                            value={q.concept}
-                            onChange={(e) =>
-                              edit(q.id, "concept", e.target.value)
-                            }
-                          >
-                            {Array.from(
-                              new Set(bank.map((x) => x.concept)),
-                            ).map((c) => (
-                              <option key={c}>{c}</option>
-                            ))}
-                          </select>
+                          <input value={q.concept} maxLength={100} placeholder="The idea this question checks" onChange={(e) => edit(q.id, "concept", e.target.value)} />
                         </Field>
                         <Field label="Answer format">
                           <select
                             value={q.kind}
-                            onChange={(e) => edit(q.id, "kind", e.target.value)}
+                            onChange={(e) => update({ questions: draft.questions.map((x: R) => x.id === q.id ? { ...x, kind: e.target.value, patterns: {}, answer: "", options: e.target.value === "choice" ? ["A. ", "B. ", "C. "] : undefined } : x) })}
                           >
                             <option value="number">Number</option>
-                            <option value="roots">
-                              Roots (comma-separated)
-                            </option>
+                            {q.kind === "roots" && <option value="roots">Roots (existing question)</option>}
                             <option value="choice">Multiple choice</option>
                           </select>
                         </Field>
@@ -286,6 +265,10 @@ export function CheckWizard({
                             }
                           />
                         </Field>
+                        {q.kind === "choice" && stage === "immediate" && <fieldset className="evidence-mappings"><legend>Misconception evidence (optional)</legend>
+                          {(q.options ?? []).filter((o: string) => /^[A-F][.) ]/.test(o) && o[0] !== q.answer).map((o: string) => <Field key={o[0]} label={`If answer ${o[0]}, evidence label`}><input value={q.patterns?.[o[0]] ?? ""} maxLength={100} placeholder="Leave blank for uncertain evidence" onChange={(e) => edit(q.id, "patterns", { ...q.patterns, [o[0]]: e.target.value })} /></Field>)}
+                        </fieldset>}
+                        {stage === "delayed" && <Field label="Retention path"><select value={q.retentionTargets?.[0] ?? ""} onChange={(e) => edit(q.id, "retentionTargets", e.target.value ? [e.target.value] : [])}><option value="">Shared — all learners, including uncertain evidence</option>{Array.from(new Set<string>(draft.questions.filter((x: R) => x.stage === "immediate").flatMap((x: R) => Object.values(x.patterns ?? {}) as string[]).filter(Boolean))).map((label) => <option key={label} value={label}>{label}</option>)}</select></Field>}
                         <Field label="Explanation">
                           <textarea
                             value={q.explanation}
@@ -318,27 +301,6 @@ export function CheckWizard({
                 ))}
               {!preview && (
                 <div className="wizard-actions">
-                  <select
-                    aria-label={"Add template question to " + stage}
-                    value=""
-                    onChange={(e) => {
-                      const q = bank.find((x) => x.id === e.target.value);
-                      if (q) update({ questions: [...draft.questions, q] });
-                    }}
-                  >
-                    <option value="">Add template question…</option>
-                    {bank
-                      .filter(
-                        (q) =>
-                          q.stage === stage &&
-                          !draft.questions.some((x: R) => x.id === q.id),
-                      )
-                      .map((q) => (
-                        <option key={q.id} value={q.id}>
-                          {q.concept} · {q.prompt}
-                        </option>
-                      ))}
-                  </select>
                   <button
                     className="button secondary"
                     onClick={() =>
@@ -349,9 +311,13 @@ export function CheckWizard({
                             id: "custom-" + crypto.randomUUID(),
                             stage,
                             prompt: "",
-                            kind: "number",
+                            kind: "choice",
                             answer: "",
-                            concept: "Factor pairs",
+                            concept: "",
+                            teacherAuthored: true,
+                            patterns: {},
+                            options: ["A. ", "B. ", "C. "],
+                            ...(stage === "delayed" ? { retentionTargets: [] } : {}),
                             objective: draft.objective,
                             explanation: "",
                             difficulty: 1,
@@ -368,7 +334,7 @@ export function CheckWizard({
           ))}
           <p className="fine">
             Full cycles must cover the same concepts with different questions in
-            each stage.
+            each stage. Practice reuses completed Verification questions; delayed questions stay separate. Scores on different personalized forms are descriptive, not directly comparable measures of ability.
           </p>
         </>
       )}
@@ -524,6 +490,7 @@ export function CheckWizard({
           </p>
         </>
       )}
+      {!authenticated && step > 0 && <p className="fine">Your draft stays on this page. Return to Focus to sign in before creating a class or assigning.</p>}
       <div className="wizard-actions">
         {step > 0 && (
           <button
@@ -541,7 +508,7 @@ export function CheckWizard({
         ) : (
           <button
             className="button"
-            disabled={busy || !draft.reviewed}
+            disabled={busy || !draft.reviewed || !authenticated || !ready}
             onClick={async () => {
               try {
                 setError("");

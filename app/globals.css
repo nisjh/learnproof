@@ -542,7 +542,7 @@ a svg {
 }
 .chip.teal {
   background: #eaf5ef;
-  color: #337d6f;
+  color: #286c5e;
 }
 .chip.amber {
   background: #fff3e3;
@@ -1108,7 +1108,7 @@ tr:last-child td {
   display: flex;
   align-items: center;
   gap: 5px;
-  color: #5d9181;
+  color: #286c5e;
   font-size: 10px;
 }
 .app-footer {
@@ -2696,3 +2696,28 @@ th,
 
 /* Keep supporting homepage text readable at its small display size. */
 .principles, .step-top > span, .limitations > p { color: #53647a; }
+
+/* Teacher-first authoring, shared with the authenticated builder. */
+.teacher-start { max-width: 900px; padding-top: 28px; padding-bottom: 44px; }
+.teacher-start h1, .teacher-builder h1 { font-size: clamp(26px, 4vw, 38px); line-height: 1.2; margin: 10px 0; letter-spacing: -1px; }
+.teacher-start > p { color: #53647a; line-height: 1.6; max-width: 760px; }
+.teacher-start .wizard { margin-top: 24px; border: 1px solid var(--line); border-radius: 16px; padding: 24px; background: #fff; }
+.teacher-start .wizard h2 { font-size: 23px; }
+.teacher-builder { max-width: 880px; }
+.teacher-builder .wizard { margin-top: 24px; }
+.inline-auth { border-top: 1px solid var(--line); margin: 20px 0; padding-top: 16px; scroll-margin-top: 16px; }
+.inline-auth form { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; align-items: end; }
+.inline-auth .field { margin: 0; }
+.evidence-mappings { border: 1px solid var(--line); border-radius: 8px; margin: 16px 0; padding: 12px; min-width: 0; }
+.evidence-mappings legend { font-weight: 650; padding: 0 6px; }
+.question-editor summary, .wizard p { overflow-wrap: anywhere; }
+.class-setup { margin-bottom: 18px; }
+.teacher-start input, .teacher-start textarea, .teacher-start select, .teacher-builder select { min-width: 0; max-width: 100%; }
+@media (max-width: 650px) {
+  .teacher-start { padding-top: 18px; }
+  .teacher-start .wizard { padding: 15px; margin-top: 18px; }
+  .teacher-start .wizard h2 { font-size: 20px; }
+  .teacher-start .wizard-steps { flex-wrap: wrap; }
+  .inline-auth form { grid-template-columns: 1fr; }
+  .teacher-start .wizard-actions { flex-wrap: wrap; }
+}

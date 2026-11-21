@@ -118,9 +118,8 @@ try {
   assert.ok(authCookie?.httpOnly);
   assert.equal(authCookie.sameSite, "Strict");
   if (!local) assert.equal(authCookie.secure, true);
-  await teacher
-    .getByRole("button", { name: "Assignments", exact: true })
-    .click();
+  // The quadratic adaptive builder is an explicit legacy test path.
+  await teacher.goto(base + "/?view=assignments");
   await teacher.getByLabel("Upload lesson PDF").setInputFiles({
     name: "lesson.pdf",
     mimeType: "application/pdf",

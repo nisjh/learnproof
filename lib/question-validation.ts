@@ -28,8 +28,7 @@ export function validateQuestions(input: unknown, type: string): Question[] {
       throw Error("Invalid or duplicate question.");
     ids.add(id);
     const answer = text("answer", 200);
-    if (!conceptList.includes(v.concept))
-      throw Error("Choose a supported quadratic concept.");
+    const concept = text("concept", 100);
     const options =
       kind === "choice" && Array.isArray(v.options)
         ? v.options.map((o: unknown) => (typeof o === "string" ? o.trim() : ""))
@@ -55,18 +54,32 @@ export function validateQuestions(input: unknown, type: string): Question[] {
         answer.split(",").some((r: string) => numberValue(r) === null))
     )
       throw Error("Enter one or two numeric roots, separated by a comma.");
+    const patterns: Record<string, string> = {};
+    if (v.teacherAuthored === true && v.patterns && typeof v.patterns === "object") {
+      for (const [wrongAnswer, label] of Object.entries(v.patterns)) {
+        if (!label) continue;
+        if (kind !== "choice" || !options?.some((o: string) => o[0] === wrongAnswer) || wrongAnswer === answer || typeof label !== "string" || !label.trim() || label.length > 100)
+          throw Error("Map a misconception label only to an incorrect multiple-choice option.");
+        patterns[wrongAnswer] = label.trim();
+      }
+    }
+    const retentionTargets = v.retentionTargets === undefined ? undefined : v.retentionTargets;
+    if (retentionTargets !== undefined && (stage !== "delayed" || !Array.isArray(retentionTargets) || retentionTargets.length > 20 || retentionTargets.some((x: unknown) => typeof x !== "string" || !x.trim() || x.length > 100)))
+      throw Error("Choose valid retention evidence labels.");
     return {
       id,
       stage,
       kind,
       answer,
       options,
-      concept: v.concept,
+      concept,
       prompt: text("prompt", 1000),
       objective: text("objective", 500),
       explanation: text("explanation", 1500),
       difficulty: Math.max(1, Math.min(3, Number(v.difficulty) || 1)),
-      patterns: {},
+      patterns,
+      teacherAuthored: v.teacherAuthored === true,
+      ...(retentionTargets !== undefined ? { retentionTargets: [...new Set<string>(retentionTargets)] } : {}),
       followUp: [],
       formats:
         kind === "roots"
@@ -98,6 +111,22 @@ export function validateQuestions(input: unknown, type: string): Question[] {
       throw Error(
         "Use different questions across the three assessment stages.",
       );
+    if (qs.some((q) => q.teacherAuthored || q.retentionTargets !== undefined)) {
+      const labels = new Set(qs.filter((q) => q.stage === "immediate").flatMap((q) => Object.values(q.patterns)));
+      const delayed = qs.filter((q) => q.stage === "delayed");
+      const shared = delayed.filter((q) => !q.retentionTargets?.length);
+      if (baseline.some((q) => !shared.some((x) => x.concept === q.concept)))
+        throw Error("Include a shared retention question for every concept, including learners with uncertain or no mapped evidence.");
+      if (delayed.some((q) => q.retentionTargets?.some((label) => !labels.has(label))))
+        throw Error("Retention targets must match a misconception label mapped in Verification.");
+      if ([...labels].some((label) => !delayed.some((q) => q.retentionTargets?.includes(label))))
+        throw Error("Write a separate retention question for each mapped Verification misconception.");
+    }
   }
-  return [...qs, ...bank.filter((q) => q.stage === "practice")];
+  // Existing quadratic drafts keep their original practice bank. New authoring
+  // reuses already-completed Verification items, never unseen delayed items.
+  const legacy = qs.every((q) => !q.teacherAuthored && conceptList.includes(q.concept));
+  const practice = legacy ? bank.filter((q) => q.stage === "practice") :
+    qs.filter((q) => q.stage === "immediate").map((q) => ({ ...q, id: `practice-${q.id}`, stage: "practice", patterns: {}, retentionTargets: undefined }));
+  return [...qs, ...practice];
 }

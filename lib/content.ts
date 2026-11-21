@@ -14,6 +14,8 @@ export type Question = {
   followUp: string[];
   formats: string;
   validation: string;
+  teacherAuthored?: boolean;
+  retentionTargets?: string[];
 };
 const concepts = [
   "Factor pairs",

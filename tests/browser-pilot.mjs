@@ -38,8 +38,8 @@ const call = async (action, fields = {}) => {
   return b;
 };
 try {
-  await page.goto(base);
-  await page.getByRole("button", { name: "Explore Demo", exact: true }).click();
+  await page.goto(base + "/?view=demo");
+  await page.getByRole("button", { name: "Open a synthetic demo", exact: true }).click();
   await page
     .getByRole("heading", { name: "Create a factoring assignment" })
     .waitFor();

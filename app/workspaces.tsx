@@ -64,7 +64,7 @@ export function TeacherWorkspace({
       <Field label="Class name">
         <input
           name="name"
-          placeholder="Grade 10 Mathematics"
+          placeholder="e.g. Year 8 Science"
           required
           maxLength={100}
         />
@@ -427,6 +427,7 @@ export function TeacherWorkspace({
                   </p>
                 )}
                 <Chart stages={m.stages} />
+                {s.questions?.some((q: R) => q.teacherAuthored) && <p className="fine">Misconception labels are teacher-defined wrong-answer signals, not confirmed diagnoses. Retention includes shared questions plus items matching Verification signals; uncertain or absent signals use the shared path. Different personalized forms are not directly comparable measures of ability.</p>}
                 <div className="next-actions">
                   <h3>What should I do next?</h3>
                   {Object.entries(m.misconceptions).length ? (

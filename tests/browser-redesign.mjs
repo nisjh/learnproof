@@ -55,6 +55,10 @@ await page.getByRole("button", { name: "Create class", exact: true }).click();
 await page.getByRole("heading", { name: "Grade 10 Mathematics" }).waitFor();
 console.log("AUTOMATED_CLASS_SETUP_MS", Date.now() - started);
 await page.screenshot({ path: out + "teacher-home.png", fullPage: true });
+// Explicit legacy regression fixture; never used to prefill the public builder.
+const setup = await (await context.request.get(base + "/api/state")).json();
+const templates = await (await context.request.post(base + "/api/action", { data: { action: "templates" } })).json();
+await context.request.post(base + "/api/action", { data: { action: "save-check-draft", draft: { classId: setup.classes[0].id, name: "Quadratics: understanding check", objective: "Solve quadratic equations", checkType: "full", questions: templates.questions.filter(q => q.stage !== "practice" && Number(q.id.split("-").pop()) <= 5), mode: "unsupervised", delayDays: 7, reviewMinutes: 5, timeLimit: 20, resources: "Teacher-defined conditions", due: "", reviewed: false } } });
 await page.getByRole("button", { name: "+ Create Check", exact: true }).click();
 await page
   .getByRole("heading", { name: "What do you want students to understand?" })

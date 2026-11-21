@@ -256,16 +256,40 @@ export class Service {
       .filter((q) => q.stage === stage)
       .slice(0, s.short_form && stage !== "practice" ? 5 : 10);
   }
+  attemptQuestions(s: Row, attempt: Row): Question[] {
+    const ids = JSON.parse(attempt.question_ids) as string[];
+    const bank = JSON.parse(s.questions) as Question[];
+    return ids.map((id) => bank.find((q) => q.id === id && q.stage === attempt.stage)).filter((q): q is Question => !!q);
+  }
+  async retentionQuestions(p: Row, s: Row): Promise<Question[]> {
+    const candidates = this.questions(s, "delayed");
+    if (!candidates.some((q) => q.retentionTargets !== undefined)) return candidates;
+    const evidence = await this.all(
+      "SELECT r.misconception FROM responses r JOIN attempts a ON a.id=r.attempt_id WHERE a.participant_id=? AND a.stage='immediate' AND a.submitted IS NOT NULL AND r.correct=0 AND r.classification='matched-pattern'",
+      p.id,
+    );
+    const labels = new Set(evidence.map((r) => r.misconception));
+    return candidates.filter((q) => !q.retentionTargets?.length || q.retentionTargets.some((label) => labels.has(label)));
+  }
+  learningMaterials(s: Row): Record<string, string> {
+    const qs = JSON.parse(s.questions) as Question[];
+    if (!qs.some((q) => q.teacherAuthored)) return materials;
+    // Only completed baseline explanations; do not reveal future assessment keys.
+    const result: Record<string, string> = Object.create(null);
+    for (const q of qs.filter((q) => q.stage === "baseline"))
+      result[q.concept] = [result[q.concept], q.explanation].filter(Boolean).join("\n\n");
+    return result;
+  }
   async practicePlan(p: Row, s: Row) {
     const rows = await this.all(
       "SELECT r.* FROM responses r JOIN attempts a ON a.id=r.attempt_id WHERE a.participant_id=? AND a.stage=? AND r.correct=0",
       p.id,
       "immediate",
     );
-    const concepts = [...new Set(rows.map((r) => r.misconception))];
     const qs = (JSON.parse(s.questions) as Question[]).filter(
       (q) => q.stage === "practice",
     );
+    const concepts = [...new Set(rows.flatMap((r) => qs.some((q) => q.teacherAuthored) ? [r.concept] : [r.misconception]))];
     const chosen = concepts.length
       ? qs.filter((q) => concepts.includes(q.concept)).slice(0, 5)
       : qs.slice(0, 3);
@@ -394,6 +418,7 @@ export class Service {
         fail("Only teachers can manage classes.", 403);
       if (action === "templates")
         return {
+          authoringVersion: "generic-retention-v1",
           draft:
             (
               await this.one(
@@ -850,7 +875,7 @@ export class Service {
       )
         fail("Invalid draft.");
       const draft: Row = {};
-      for (const q of this.questions(s, d.stage)) {
+      for (const q of this.attemptQuestions(s, a)) {
         const r = d.answers[q.id];
         if (!r) continue;
         draft[q.id] = {
@@ -911,7 +936,7 @@ export class Service {
         if (stage === "delayed" && previous.retention_due > now())
           fail("Your retention check is not due yet.");
       }
-      const qs = this.questions(s, stage);
+      const qs = old ? this.attemptQuestions(s, old) : stage === "delayed" ? await this.retentionQuestions(p, s) : this.questions(s, stage);
       if (!old)
         await this.run(
           "INSERT INTO attempts(id,participant_id,stage,started,mode,question_ids) VALUES(?,?,?,?,?,?)",
@@ -948,7 +973,7 @@ export class Service {
         fail(
           "This assessment window is closed. Your answers were not submitted.",
         );
-      const qs = this.questions(s, d.stage);
+      const qs = this.attemptQuestions(s, a);
       if (!Array.isArray(d.answers) || d.answers.length !== qs.length)
         fail("Answer every question and rate your confidence.");
       const rows = qs.map((q) => {
@@ -1013,7 +1038,7 @@ export class Service {
         now(),
         p.id,
       );
-      return { materials };
+      return { materials: this.learningMaterials(s) };
     }
     if (action === "practice") {
       if (!p.review_started) fail("Start the review timer first.");
@@ -1224,7 +1249,7 @@ export class Service {
           done: done.find((x) => x.question_id === q.id),
         })),
         materials: as.some((a) => a.stage === "baseline" && a.submitted)
-          ? materials
+          ? this.learningMaterials(s)
           : null,
       };
     }

@@ -46,6 +46,8 @@ type R = Record<string, any>;
 const date = (n: number) =>
   n ? new Date(n).toLocaleString() : "Not scheduled";
 export default function App() {
+  const [guestDraft, setGuestDraft] = useState<R | null>(null);
+  const [handoffDraft, setHandoffDraft] = useState<R | null>(null);
   const [view, setView] = useState("home"),
     [data, setData] = useState<R | null>(null),
     [sid, setSid] = useState(""),
@@ -95,6 +97,7 @@ export default function App() {
     };
   }, [modal]);
   const go = (v: string) => {
+    if (v !== "create-check") setHandoffDraft(null);
     setView(v);
     setError("");
     setNotice("");
@@ -116,7 +119,7 @@ export default function App() {
             ? "student"
             : d.user.role === "researcher"
               ? "research"
-              : "teacher"
+              : "create-check"
           : v,
       );
     return d;
@@ -214,7 +217,10 @@ export default function App() {
     await api(register ? "register" : "login", d, false);
     const state = await load("");
     setSid("");
-    go(state.user.role === "researcher" ? "research" : "teacher");
+    const hasGuestWork = guestDraft && (guestDraft.className?.trim() || guestDraft.name?.trim() || guestDraft.objective?.trim() || guestDraft.questions?.length);
+    setHandoffDraft(hasGuestWork ? guestDraft : null);
+    setGuestDraft(null);
+    go(state.user.role === "researcher" ? "research" : "create-check");
   }
   async function join(e: FormEvent<HTMLFormElement>) {
     const d = fields(e);
@@ -281,11 +287,21 @@ export default function App() {
       )}
     </>
   );
+  if (view === "demo" && !data?.user) return <Landing go={go}>{alerts}<h2>Synthetic testing workspace</h2><p>This explicit demo uses fictional quadratic assessment data.</p><button className="button" onClick={() => safe(demo)} disabled={busy}>Open a synthetic demo</button></Landing>;
   if (view === "home" && !data?.user)
     return (
       <>
         {alerts}
-        <Landing go={go} demo={() => safe(demo)} busy={busy} />
+        <Landing go={go}>
+          <CheckWizard authenticated={false} data={{ classes: [] }} api={api} busy={busy} initialDraft={guestDraft} onDraftChange={setGuestDraft} onAssigned={async () => {}}
+            authentication={<section id="teacher-auth" className="inline-auth" aria-labelledby="teacher-auth-title"><h3 id="teacher-auth-title">Sign in to save and publish</h3><p className="fine">You can draft here first. Signing in connects your draft to your teacher account; creating a class and assigning remain separate actions.</p><form onSubmit={(e) => safe(() => login(e))}>
+              <Field label="Email or existing username"><input required name="username" autoComplete="username" minLength={3} maxLength={254} /></Field>
+              <Field label="Password"><input required name="password" type="password" autoComplete="current-password" /></Field>
+              <button className="button" disabled={busy}>Sign in</button>
+              <button type="button" className="text-button" onClick={() => go("register")}>Create teacher account</button>
+            </form></section>}
+          />
+        </Landing>
       </>
     );
   if (["login", "register", "join"].includes(view))
@@ -308,7 +324,7 @@ export default function App() {
             <p>
               {view === "join"
                 ? "Use the participant details your teacher gave you. Your name and personal account aren’t needed."
-                : "A focused workspace for better learning decisions. Explore synthetic data or use your school-issued credentials."}
+                : "Create your class, write questions for your subject, and check what students retain."}
             </p>
             <div className="auth-art">
               <div className="orbit">
@@ -444,14 +460,6 @@ export default function App() {
                 </button>
               </form>
             )}
-            <div className="divider">OR EXPLORE FIRST</div>
-            <button
-              className="button secondary full"
-              onClick={() => safe(demo)}
-              disabled={busy}
-            >
-              {busy ? "Preparing workspace…" : "Open a synthetic demo"}
-            </button>
           </section>
         </main>
       </>
@@ -480,6 +488,7 @@ export default function App() {
                   [BookOpen, "pilot", "Pilot / Demo"],
                 ]
               : [
+                  [Plus, "create-check", "Create Check"],
                   [Users, "classes", "Classes"],
                   [BookOpen, "teacher", "Assignments"],
                   [BarChart3, "evidence", "Learning Evidence"],
@@ -841,8 +850,15 @@ export default function App() {
                 />
               )}
             </>
+          ) : data.user.role === "teacher" && view === "create-check" ? (
+            <section className="teacher-builder"><h1>Create a class and retention test.</h1>
+              <CheckWizard data={data} api={api} busy={busy} initialDraft={handoffDraft} onAssigned={async (id) => {
+                setHandoffDraft(null); setGuestDraft(null);
+                await select(id); go("classes");
+                setNotice("Check assigned. Copy your class join link to invite students.");
+              }} />
+            </section>
           ) : [
-              "teacher",
               "assignments",
               "evidence",
               "materials",
@@ -863,14 +879,14 @@ export default function App() {
               }}
             />
           ) : data.user.role === "teacher" &&
-            ["classes", "insights", "settings"].includes(view) ? (
+            ["teacher", "classes", "insights", "settings"].includes(view) ? (
             <TeacherWorkspace
               data={data}
               view={view}
               api={api}
               go={go}
               select={select}
-              create={() => setModal("create")}
+              create={() => go("create-check")}
               openParticipant={(p) => {
                 setDetail(p);
                 setModal("participant");
@@ -2108,7 +2124,7 @@ export default function App() {
             {modal === "learning" && (
               <>
                 <div className="eyebrow">GUIDED STUDY</div>
-                <h2>Quadratics, one idea at a time.</h2>
+                <h2>Review one idea at a time.</h2>
                 <p>
                   Read a concept, look away, then explain the rule in your own
                   words. Use approved AI tools if assigned. No hints during

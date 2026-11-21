@@ -4,6 +4,7 @@ import { mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import assert from "node:assert/strict";
+import { subjects, questionsFor } from "./fixtures/generic-subjects.mjs";
 const dir = mkdtempSync(join(tmpdir(), "learnproof-tests-"));
 await build({
   entryPoints: ["lib/service.ts", "lib/content.ts"],
@@ -1447,4 +1448,66 @@ await test("Classroom-sized evidence reads stay below D1's free request limit", 
 console.log(
   `\n${passed} tests passed. Database: temporary local SQLite. No real participants used.`,
 );
+
+
+for (const fixture of subjects) {
+  await test(`${fixture.subject}: equal scores, distinct evidence and delayed items; uncertain fallback; isolated class/results`, async () => {
+    const owner = await register(`generic-${fixture.subject.toLowerCase()}`);
+    const cls = await act(owner, "create-class", { name: `Fictional ${fixture.subject}` });
+    const questions = questionsFor(fixture);
+    const payload = { classId: cls.id, name: `${fixture.subject} retention`, objective: fixture.objective, checkType: "full", questions, reviewed: true, reviewMinutes: 1 };
+    await assert.rejects(act(null, "assign", payload), /sign in|staff|account|access/i);
+    await assert.rejects(act(owner, "assign", { ...payload, questions: questions.filter((q) => q.id !== questions[2].id) }), /shared retention/);
+    await assert.rejects(act(owner, "assign", { ...payload, questions: questions.filter((q) => q.id !== questions[4].id) }), /each mapped/);
+    await assert.rejects(act(owner, "assign", { ...payload, questions: questions.map((q, i) => i === 1 ? { ...q, patterns: { A: "Correct answer is not evidence" } } : q) }), /incorrect multiple-choice/);
+    await assert.rejects(act(owner, "assign", { ...payload, questions: questions.map((q, i) => i === 1 ? { ...q, kind: "essay" } : q) }), /Invalid/);
+    const assigned = await act(owner, "assign", payload);
+    const classRow = (await service.state(owner)).classes.find((c) => c.id === cls.id);
+    const allKeys = (await service.state(owner, assigned.id)).selected.questions;
+    assert.ok(allKeys.every((q) => q.concept === fixture.concept));
+    const results = [];
+    for (const [idx, wrong] of ["B", "C", "D", "A"].entries()) {
+      const joined = await act(null, "join-class", { code: classRow.join_code, alias: `fictional-${idx}`, password: "synthetic-password-123", newMember: true });
+      let learner = await service.identity(request("lp=" + joined.cookie));
+      await act(learner, "open-check", { sessionId: assigned.id });
+      learner = await service.one("SELECT * FROM auth WHERE token=?", learner.token);
+      for (const stage of ["baseline", "immediate"]) {
+        const started = await act(learner, "start", { stage });
+        assert.ok(started.questions.every((q) => !("answer" in q) && !("patterns" in q) && !("retentionTargets" in q)));
+        await act(learner, "submit", { stage, answers: started.questions.map((q) => ({ id: q.id, answer: stage === "immediate" ? wrong : "A", confidence: 60, timeMs: 1000 })) });
+        if (stage === "baseline") {
+          const material = await act(learner, "learning");
+          assert.deepEqual(Object.keys(material.materials), [fixture.concept]);
+        }
+      }
+      const state = await service.state(learner);
+      const report = state.reports.find((r) => r.stage === "immediate");
+      assert.equal(report.rows[0].classification, idx < 2 ? "matched-pattern" : idx === 2 ? "concept-needs-review" : "none");
+      if (idx < 2) assert.equal(report.rows[0].misconception, fixture.labels[idx]);
+      await act(learner, "review-start");
+      for (const q of state.practice) await act(learner, "practice", { questionId: q.id, answer: allKeys.find((key) => key.id === q.id).answer, confidence: 70 });
+      await service.run("UPDATE participants SET review_started=? WHERE id=?", Date.now() - 61000, learner.participant_id);
+      await act(learner, "review-complete");
+      await assert.rejects(act(learner, "start", { stage: "delayed" }), /not due/);
+      await service.run("UPDATE attempts SET retention_due=1 WHERE participant_id=? AND stage='immediate'", learner.participant_id);
+      const delayed = await act(learner, "start", { stage: "delayed" });
+      const ids = delayed.questions.map((q) => q.id);
+      assert.deepEqual(ids, idx < 2 ? [questions[2].id, questions[idx + 3].id] : [questions[2].id]);
+      await act(learner, "save-draft", { stage: "delayed", answers: { [ids[0]]: { answer: "A", confidence: 70 }, [questions[1].id]: { answer: "A", confidence: 70 } } });
+      const resumed = await act(learner, "start", { stage: "delayed" });
+      assert.deepEqual(resumed.questions, delayed.questions);
+      assert.deepEqual(Object.keys(resumed.draft), [ids[0]]);
+      await assert.rejects(act(learner, "submit", { stage: "delayed", answers: [{ id: "not-assigned", answer: "A", confidence: 70 }] }), /every question|missing/);
+      await act(learner, "submit", { stage: "delayed", answers: ids.map((id) => ({ id, answer: "A", confidence: 70, timeMs: 1000 })) });
+      assert.equal((await service.state(learner)).reports.find((r) => r.stage === "delayed").score, 100);
+      results.push({ score: report.score, ids });
+    }
+    assert.equal(results[0].score, results[1].score);
+    assert.notDeepEqual(results[0].ids, results[1].ids);
+    assert.equal((await service.state(owner, assigned.id)).metrics.completed, 4);
+    console.log("GENERIC_EVIDENCE", fixture.subject, JSON.stringify(results));
+  });
+}
+console.log(`TOTAL ${passed} tests passed including generic retention regressions`);
+
 sqlite.close();
