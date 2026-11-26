@@ -38,6 +38,7 @@ import {
 } from "./ui";
 import { PilotWorkspace } from "./pilot-workspace";
 import { PilotStudent } from "./pilot-student";
+import { EvidenceWalkthrough } from "./evidence-walkthrough";
 import { CheckWizard } from "./check-wizard";
 import { TeacherWorkspace, StudentWorkspace, ClassJoin } from "./workspaces";
 // Legacy API projections combine different row shapes; keep this compatibility boundary explicit.
@@ -293,6 +294,7 @@ export default function App() {
       <>
         {alerts}
         <Landing go={go}>
+          <EvidenceWalkthrough />
           <CheckWizard authenticated={false} data={{ classes: [] }} api={api} busy={busy} initialDraft={guestDraft} onDraftChange={setGuestDraft} onAssigned={async () => {}}
             authentication={<section id="teacher-auth" className="inline-auth" aria-labelledby="teacher-auth-title"><h3 id="teacher-auth-title">Sign in to save and publish</h3><p className="fine">You can draft here first. Signing in connects your draft to your teacher account; creating a class and assigning remain separate actions.</p><form onSubmit={(e) => safe(() => login(e))}>
               <Field label="Email or existing username"><input required name="username" autoComplete="username" minLength={3} maxLength={254} /></Field>

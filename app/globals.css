@@ -2721,3 +2721,21 @@ th,
   .inline-auth form { grid-template-columns: 1fr; }
   .teacher-start .wizard-actions { flex-wrap: wrap; }
 }
+
+/* Small, read-only example alongside the existing teacher builder. */
+.evidence-walkthrough { margin-top: 20px; border: 1px solid var(--line); border-radius: 16px; background: #fff; }
+.evidence-walkthrough > summary { padding: 16px 20px; font-weight: 700; cursor: pointer; }
+.evidence-content { padding: 4px 20px 20px; }
+.evidence-content h2 { margin: 12px 0; font-size: 24px; }
+.evidence-content h3, .evidence-content h4 { margin: 16px 0 8px; }
+.evidence-content p { line-height: 1.6; margin: 10px 0; }
+.evidence-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin: 16px 0; }
+.evidence-pair .card { margin: 0; min-width: 0; padding: 20px; }
+.evidence-pair blockquote { margin: 10px 0; padding: 12px; border-left: 3px solid #3377ae; background: #f1f6fb; line-height: 1.6; }
+.evidence-choice { border-top: 1px solid var(--line); padding: 12px 0; }
+.evidence-choice summary { cursor: pointer; line-height: 1.6; font-weight: 600; }
+@media (max-width: 650px) {
+  .evidence-pair { grid-template-columns: minmax(0, 1fr); }
+  .evidence-content { padding: 4px 14px 16px; }
+  .evidence-pair .card { padding: 16px; }
+}
