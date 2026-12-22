@@ -500,7 +500,7 @@ export default function App() {
                   [Database, "guardian", "Database Guardian"],
                   [FlaskConical, "pilot", "Pilot / Demo"],
                 ]
-          ) as [typeof LayoutDashboard, string, string][]).map(([Icon, v, label]) => (
+          ) as [typeof LayoutDashboard, string, string][]).filter(([, v]) => v !== "guardian" || data?.user?.guardianOwner === true).map(([Icon, v, label]) => (
             <button
               key={v}
               className={view === v ? "active" : ""}
@@ -864,7 +864,7 @@ export default function App() {
                 setNotice("Check assigned. Copy your class join link to invite students.");
               }} />
             </section>
-          ) : data.user.role === "teacher" && view === "guardian" ? (
+          ) : data.user.guardianOwner === true && view === "guardian" ? (
             <GuardianDashboard api={api} />
           ) : [
               "assignments",
