@@ -1,3 +1,4 @@
+import { DbGuardian, isGuardianOwner } from "./db-guardian";
 import {
   bank,
   score,
@@ -76,7 +77,7 @@ const pct = (a: Row[]) =>
 export class Service {
   constructor(
     public db: D1Database,
-    public config: { STAFF_INVITE?: string } = {},
+    public config: { STAFF_INVITE?: string; GUARDIAN_OWNER_USER_ID?: string } = {},
   ) {}
   async one(sql: string, ...v: unknown[]): Promise<Row | null> {
     return this.db
@@ -303,7 +304,11 @@ export class Service {
         500,
       );
     if (action.startsWith("pilot-")) { const {PilotService}=await import("./pilot/service");return new PilotService(this).act(req,d,who); }
-    if (action.startsWith("db-guardian-")) { const {DbGuardian}=await import("./db-guardian");return new DbGuardian(this.db).handleAction(action,d,who); }
+    if (action.startsWith("db-guardian-")) {
+      if (!isGuardianOwner(who, this.config.GUARDIAN_OWNER_USER_ID))
+        return fail("Database Guardian is restricted to the configured owner.", 403);
+      return new DbGuardian(this.db).handleAction(action, d, who!.uid);
+    }
     if (action === "logout") {
       const raw = req.headers.get("cookie")?.match(/(?:^|;\s*)lp=([^;]+)/)?.[1];
       if (raw)
@@ -1271,7 +1276,7 @@ export class Service {
         : null;
     const base = {
       overview,
-      user: { role: who.role, name: who.username, synthetic: who.synthetic },
+      user: { role: who.role, name: who.username, synthetic: who.synthetic, guardianOwner: isGuardianOwner(who, this.config.GUARDIAN_OWNER_USER_ID) },
       sessions,
       members: await this.all(
         "SELECT m.id,m.class_id,m.alias,m.created FROM class_members m JOIN classes c ON c.id=m.class_id WHERE c.owner=?",
