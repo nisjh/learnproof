@@ -303,6 +303,7 @@ export class Service {
         500,
       );
     if (action.startsWith("pilot-")) { const {PilotService}=await import("./pilot/service");return new PilotService(this).act(req,d,who); }
+    if (action.startsWith("db-guardian-")) { const {DbGuardian}=await import("./db-guardian");return new DbGuardian(this.db).handleAction(action,d,who); }
     if (action === "logout") {
       const raw = req.headers.get("cookie")?.match(/(?:^|;\s*)lp=([^;]+)/)?.[1];
       if (raw)

@@ -7,6 +7,7 @@ import {
   CheckCircle2,
   ChevronRight,
   Clock3,
+  Database,
   Download,
   FlaskConical,
   LayoutDashboard,
@@ -41,6 +42,7 @@ import { PilotStudent } from "./pilot-student";
 import { EvidenceWalkthrough } from "./evidence-walkthrough";
 import { CheckWizard } from "./check-wizard";
 import { TeacherWorkspace, StudentWorkspace, ClassJoin } from "./workspaces";
+import { GuardianDashboard } from "./guardian-dashboard";
 // Legacy API projections combine different row shapes; keep this compatibility boundary explicit.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type R = Record<string, any>;
@@ -495,6 +497,7 @@ export default function App() {
                   [BookOpen, "teacher", "Assignments"],
                   [BarChart3, "evidence", "Learning Evidence"],
                   [BookOpen, "materials", "Materials"],
+                  [Database, "guardian", "Database Guardian"],
                   [FlaskConical, "pilot", "Pilot / Demo"],
                 ]
           ) as [typeof LayoutDashboard, string, string][]).map(([Icon, v, label]) => (
@@ -577,6 +580,7 @@ export default function App() {
                           assignments: "Assignments",
                           evidence: "Learning Evidence",
                           materials: "Materials",
+                          guardian: "Database Guardian",
                           pilot: "Pilot / Demo",
                           classes: "Classes",
                           insights: "Insights",
@@ -860,6 +864,8 @@ export default function App() {
                 setNotice("Check assigned. Copy your class join link to invite students.");
               }} />
             </section>
+          ) : data.user.role === "teacher" && view === "guardian" ? (
+            <GuardianDashboard api={api} />
           ) : [
               "assignments",
               "evidence",
