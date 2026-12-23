@@ -668,7 +668,31 @@ export function StudentWorkspace({
       {view === "student" && (
         <>
           {s && (
-            <section className="card next-task">
+            <>
+              {as.some((a: R) => a.submitted == null) && (
+                <section className="card alert warning">
+                  <div className="eyebrow">RESUME YOUR CHECK</div>
+                  <h2>You have an unfinished assessment</h2>
+                  <p>
+                    You started a check but haven&rsquo;t submitted it yet. Your
+                    answers are saved as a draft. Continue where you left off.
+                  </p>
+                  <button
+                    className="button"
+                    onClick={() =>
+                      run(async () => {
+                        const unsubmitted = as.find(
+                          (a: R) => a.submitted == null,
+                        );
+                        if (unsubmitted) await start(unsubmitted.stage);
+                      })
+                    }
+                  >
+                    Resume Check
+                  </button>
+                </section>
+              )}
+              <section className="card next-task">
               <span className="eyebrow">YOUR NEXT STEP</span>
               <h2>
                 {next === "complete"
@@ -739,7 +763,8 @@ export function StudentWorkspace({
                   : ""}
               </p>
             </section>
-          )}
+              </>)
+            }
           {data.assignments && (
             <section className="card">
               <h2>Assigned checks</h2>

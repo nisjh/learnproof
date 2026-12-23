@@ -1,5 +1,12 @@
 "use client";
-import { useEffect, useEffectEvent, useRef, useState, type FormEvent } from "react";
+import {
+  useCallback,
+  useEffect,
+  useEffectEvent,
+  useRef,
+  useState,
+  type FormEvent,
+} from "react";
 import {
   ArrowRight,
   ArrowUpRight,
@@ -242,7 +249,7 @@ export default function App() {
     setQuestionStart(Date.now());
     setAssessment(r);
   }
-  function capture() {
+  const capture = useCallback(() => {
     const q = assessment!.questions[current];
     setAnswers((a) => ({
       ...a,
@@ -252,8 +259,9 @@ export default function App() {
       },
     }));
     setQuestionStart(Date.now());
-  }
-  async function submit() {
+  }, [assessment, current, questionStart]);
+
+  const submit = useCallback(async () => {
     const q = assessment!.questions[current];
     const all = assessment!.questions.map((item: R) => ({
       id: item.id,
@@ -269,7 +277,54 @@ export default function App() {
         ? "Submitted and saved. Your next step is ready."
         : "Submitted. Feedback will be released when your teacher closes the window.",
     );
-  }
+  }, [assessment, current, answers, questionStart, data, api]);
+
+  // Keyboard shortcuts for the assessment runner.
+  useEffect(() => {
+    if (!assessment) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      // Skip if a modal is open or the user is typing in an input
+      if (modal) return;
+      if (
+        e.target instanceof HTMLInputElement ||
+        e.target instanceof HTMLSelectElement ||
+        e.target instanceof HTMLTextAreaElement
+      )
+        return;
+
+      if (e.key === "ArrowLeft") {
+        e.preventDefault();
+        if (current > 0) {
+          capture();
+          setCurrent(current - 1);
+        }
+      } else if (e.key === "ArrowRight") {
+        e.preventDefault();
+        if (current < assessment.questions.length - 1) {
+          const answered =
+            answers[assessment.questions[current].id]?.answer &&
+            answers[assessment.questions[current].id]?.confidence != null;
+          if (answered) {
+            capture();
+            setCurrent(current + 1);
+          }
+        }
+      } else if (e.key === "Enter") {
+        e.preventDefault();
+        if (current === assessment.questions.length - 1) {
+          const allAnswered = assessment.questions.every(
+            (q: R) =>
+              answers[q.id]?.answer && answers[q.id]?.confidence != null,
+          );
+          if (allAnswered) {
+            safe(submit);
+          }
+        }
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [assessment, current, answers, modal, capture, submit]);
   const alerts = (
     <>
       {error && (
