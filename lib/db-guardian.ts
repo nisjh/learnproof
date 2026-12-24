@@ -11,6 +11,15 @@ type Row = Record<string, any>;
 const id = () => crypto.randomUUID();
 const now = () => Date.now();
 
+// Configuration is server-only. Missing configuration never grants access.
+export function isGuardianOwner(who: Row | null, ownerId?: string): boolean {
+  const configured = typeof ownerId === "string" ? ownerId.trim() : "";
+  return Boolean(
+    configured && who?.uid === configured && who.user_id === configured &&
+    who.role === "teacher" && who.synthetic === 0
+  );
+}
+
 export class DbGuardian {
   constructor(public db: D1Database) {}
 
@@ -43,7 +52,7 @@ export class DbGuardian {
     for (const check of checks) {
       checksPerformed += 1;
       const findings = await check.run();
-      problemsFound += findings.length;
+      problemsFound += findings.reduce((count, finding) => count + Number(finding.affected_count), 0);
       for (const f of findings) {
         allFindings.push({
           id: id(),
@@ -210,15 +219,16 @@ export class DbGuardian {
   private async checkOrphanedSessions(): Promise<Row[]> {
     const rows = await this.db
       .prepare(
-        "SELECT s.id AS session_id, s.name AS session_name, s.owner AS owner_user_id FROM sessions s LEFT JOIN users u ON u.id = s.owner WHERE u.id IS NULL"
+        "SELECT COUNT(*) AS total FROM sessions s LEFT JOIN users u ON u.id = s.owner WHERE u.id IS NULL"
       )
       .all();
     const results = (rows.results as Row[]) ?? [];
-    return results.map((r) => ({
+    return results.filter((r) => Number(r.total) > 0).map((r) => ({
       table_name: "sessions",
       finding_type: "orphaned_record",
       severity: "high",
-      description: `Session "${r.session_name}" (${r.session_id}) references owner user ${r.owner_user_id} that does not exist.`,
+      affected_count: Number(r.total),
+      description: `${r.total} sessions without a valid owner.`,
       suggested_action: "Reassign the session to a valid teacher account or archive the session.",
     }));
   }
@@ -226,15 +236,16 @@ export class DbGuardian {
   private async checkOrphanedParticipants(): Promise<Row[]> {
     const rows = await this.db
       .prepare(
-        "SELECT p.id AS participant_id, p.code AS participant_code, p.session_id FROM participants p LEFT JOIN sessions s ON s.id = p.session_id WHERE s.id IS NULL"
+        "SELECT COUNT(*) AS total FROM participants p LEFT JOIN sessions s ON s.id = p.session_id WHERE s.id IS NULL"
       )
       .all();
     const results = (rows.results as Row[]) ?? [];
-    return results.map((r) => ({
+    return results.filter((r) => Number(r.total) > 0).map((r) => ({
       table_name: "participants",
       finding_type: "orphaned_record",
       severity: "high",
-      description: `Participant ${r.participant_code} (${r.participant_id}) references session ${r.session_id} that does not exist.`,
+      affected_count: Number(r.total),
+      description: `${r.total} participants without a valid session.`,
       suggested_action: "Remove the orphaned participant record or restore the referenced session.",
     }));
   }
@@ -242,15 +253,16 @@ export class DbGuardian {
   private async checkOrphanedAttempts(): Promise<Row[]> {
     const rows = await this.db
       .prepare(
-        "SELECT a.id AS attempt_id, a.stage, a.participant_id FROM attempts a LEFT JOIN participants p ON p.id = a.participant_id WHERE p.id IS NULL"
+        "SELECT COUNT(*) AS total FROM attempts a LEFT JOIN participants p ON p.id = a.participant_id WHERE p.id IS NULL"
       )
       .all();
     const results = (rows.results as Row[]) ?? [];
-    return results.map((r) => ({
+    return results.filter((r) => Number(r.total) > 0).map((r) => ({
       table_name: "attempts",
       finding_type: "orphaned_record",
       severity: "high",
-      description: `Attempt ${r.attempt_id} (stage ${r.stage}) references participant ${r.participant_id} that does not exist.`,
+      affected_count: Number(r.total),
+      description: `${r.total} attempts without a valid participant.`,
       suggested_action: "Review the affected attempt record before making any changes.",
     }));
   }
@@ -258,15 +270,16 @@ export class DbGuardian {
   private async checkOrphanedResponses(): Promise<Row[]> {
     const rows = await this.db
       .prepare(
-        "SELECT r.id AS response_id, r.question_id, r.attempt_id FROM responses r LEFT JOIN attempts a ON a.id = r.attempt_id WHERE a.id IS NULL"
+        "SELECT COUNT(*) AS total FROM responses r LEFT JOIN attempts a ON a.id = r.attempt_id WHERE a.id IS NULL"
       )
       .all();
     const results = (rows.results as Row[]) ?? [];
-    return results.map((r) => ({
+    return results.filter((r) => Number(r.total) > 0).map((r) => ({
       table_name: "responses",
       finding_type: "orphaned_record",
       severity: "medium",
-      description: `Response ${r.response_id} (question ${r.question_id}) references attempt ${r.attempt_id} that does not exist.`,
+      affected_count: Number(r.total),
+      description: `${r.total} responses without a valid attempt.`,
       suggested_action: "Review the affected response record before making any changes.",
     }));
   }
@@ -274,15 +287,16 @@ export class DbGuardian {
   private async checkOrphanedClassMembers(): Promise<Row[]> {
     const rows = await this.db
       .prepare(
-        "SELECT cm.id AS member_id, cm.alias, cm.class_id FROM class_members cm LEFT JOIN classes c ON c.id = cm.class_id WHERE c.id IS NULL"
+        "SELECT COUNT(*) AS total FROM class_members cm LEFT JOIN classes c ON c.id = cm.class_id WHERE c.id IS NULL"
       )
       .all();
     const results = (rows.results as Row[]) ?? [];
-    return results.map((r) => ({
+    return results.filter((r) => Number(r.total) > 0).map((r) => ({
       table_name: "class_members",
       finding_type: "orphaned_record",
       severity: "medium",
-      description: `Class member ${r.alias} (${r.member_id}) references class ${r.class_id} that does not exist.`,
+      affected_count: Number(r.total),
+      description: `${r.total} class memberships without a valid class.`,
       suggested_action: "Remove the orphaned class member record or restore the referenced class.",
     }));
   }
@@ -290,15 +304,16 @@ export class DbGuardian {
   private async checkDuplicateParticipantCodes(): Promise<Row[]> {
     const rows = await this.db
       .prepare(
-        "SELECT session_id, code, COUNT(*) AS occurrences FROM participants GROUP BY session_id, code HAVING occurrences > 1"
+        "SELECT COUNT(*) AS total FROM (SELECT 1 FROM participants GROUP BY session_id, code HAVING COUNT(*) > 1)"
       )
       .all();
     const results = (rows.results as Row[]) ?? [];
-    return results.map((r) => ({
+    return results.filter((r) => Number(r.total) > 0).map((r) => ({
       table_name: "participants",
       finding_type: "duplicate_record",
       severity: "medium",
-      description: `Session ${r.session_id} has ${r.occurrences} participants sharing code "${r.code}".`,
+      affected_count: Number(r.total),
+      description: `${r.total} duplicate participant code groups.`,
       suggested_action: "Investigate duplicate registration and correct participant records.",
     }));
   }
@@ -306,15 +321,16 @@ export class DbGuardian {
   private async checkSessionsWithoutParticipants(): Promise<Row[]> {
     const rows = await this.db
       .prepare(
-        "SELECT s.id AS session_id, s.name AS session_name FROM sessions s LEFT JOIN participants p ON p.session_id = s.id WHERE p.id IS NULL"
+        "SELECT COUNT(*) AS total FROM sessions s WHERE NOT EXISTS (SELECT 1 FROM participants p WHERE p.session_id = s.id)"
       )
       .all();
     const results = (rows.results as Row[]) ?? [];
-    return results.map((r) => ({
+    return results.filter((r) => Number(r.total) > 0).map((r) => ({
       table_name: "sessions",
       finding_type: "empty_session",
       severity: "low",
-      description: `Session "${r.session_name}" (${r.session_id}) has no assigned participants.`,
+      affected_count: Number(r.total),
+      description: `${r.total} sessions without participants.`,
       suggested_action: "Enroll students or archive the empty session.",
     }));
   }
@@ -323,41 +339,34 @@ export class DbGuardian {
   /* API action handler                                                 */
   /* ------------------------------------------------------------------ */
 
-  async handleAction(action: string, d: Row, who: Row | null): Promise<Row> {
-    // Only authenticated teachers or researchers may use Database Guardian.
-    if (!who) {
-      throw new Error("Please sign in to use Database Guardian.");
-    }
-    if (who.role !== "teacher" && who.role !== "researcher") {
-      throw new Error("Database Guardian is restricted to staff accounts.");
-    }
+  async handleAction(action: string, d: Row, actorUserId: string): Promise<Row> {
 
     if (action === "db-guardian-run") {
-      const result = await this.runHealthCheck(who.user_id ?? who.id);
+      const result = await this.runHealthCheck(actorUserId);
       return { ok: true, run: result };
     }
 
     if (action === "db-guardian-inventory") {
       const inventory = await this.getInventory();
-      await this.recordAuditEvent(who.user_id ?? who.id, "db-guardian-inventory", "dbm_health_runs", null, {
+      await this.recordAuditEvent(actorUserId, "db-guardian-inventory", "dbm_health_runs", null, {
         tables_returned: inventory.length,
       });
       return { ok: true, inventory };
     }
 
     if (action === "db-guardian-history") {
-      const limit = d.limit ? Number(d.limit) : 20;
+      const limit = Number.isInteger(d.limit) && d.limit >= 1 && d.limit <= 100 ? d.limit : 20;
       const history = await this.getHealthHistory(limit);
-      await this.recordAuditEvent(who.user_id ?? who.id, "db-guardian-history", "dbm_health_runs", null, {
+      await this.recordAuditEvent(actorUserId, "db-guardian-history", "dbm_health_runs", null, {
         runs_returned: history.length,
       });
       return { ok: true, history };
     }
 
     if (action === "db-guardian-audit") {
-      const limit = d.limit ? Number(d.limit) : 50;
+      const limit = Number.isInteger(d.limit) && d.limit >= 1 && d.limit <= 100 ? d.limit : 50;
       const audit = await this.getAuditHistory(limit);
-      await this.recordAuditEvent(who.user_id ?? who.id, "db-guardian-audit", "dbm_audit_events", null, {
+      await this.recordAuditEvent(actorUserId, "db-guardian-audit", "dbm_audit_events", null, {
         events_returned: audit.length,
       });
       return { ok: true, audit };

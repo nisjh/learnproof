@@ -261,36 +261,41 @@ export default function App() {
     setQuestionStart(Date.now());
   }, [assessment, current, questionStart]);
 
+  const submitting = useRef(false);
   const submit = useCallback(async () => {
-    const q = assessment!.questions[current];
-    const all = assessment!.questions.map((item: R) => ({
-      id: item.id,
-      ...answers[item.id],
-      timeMs:
-        (answers[item.id]?.timeMs ?? 0) +
-        (item.id === q.id ? Date.now() - questionStart : 0),
-    }));
-    await api("submit", { stage: assessment!.stage, answers: all });
-    setAssessment(null);
-    setNotice(
-      data?.session?.workflow === "self-paced"
-        ? "Submitted and saved. Your next step is ready."
-        : "Submitted. Feedback will be released when your teacher closes the window.",
-    );
+    if (!assessment || submitting.current) return;
+    submitting.current = true;
+    try {
+      const q = assessment.questions[current];
+      const all = assessment!.questions.map((item: R) => ({
+        id: item.id,
+        ...answers[item.id],
+        timeMs:
+          (answers[item.id]?.timeMs ?? 0) +
+          (item.id === q.id ? Date.now() - questionStart : 0),
+      }));
+      await api("submit", { stage: assessment!.stage, answers: all });
+      setAssessment(null);
+      setNotice(
+        data?.session?.workflow === "self-paced"
+          ? "Submitted and saved. Your next step is ready."
+          : "Submitted. Feedback will be released when your teacher closes the window.",
+      );
+    } finally {
+      submitting.current = false;
+    }
   }, [assessment, current, answers, questionStart, data, api]);
 
   // Keyboard shortcuts for the assessment runner.
   useEffect(() => {
     if (!assessment) return;
     const handleKeyDown = (e: KeyboardEvent) => {
-      // Skip if a modal is open or the user is typing in an input
-      if (modal) return;
-      if (
-        e.target instanceof HTMLInputElement ||
-        e.target instanceof HTMLSelectElement ||
-        e.target instanceof HTMLTextAreaElement
-      )
-        return;
+      // Respect native keyboard activation and navigation inside controls.
+      if (modal || busy || submitting.current || e.defaultPrevented || e.repeat ||
+          e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || e.isComposing) return;
+      if (e.target instanceof Element && e.target.closest(
+        "input, select, textarea, button, a[href], summary, [contenteditable]:not([contenteditable='false']), [role='button'], [role='textbox'], [role='radio'], [role='checkbox'], [role='switch'], [role='slider'], [role='combobox'], [role='menuitem'], [role='tab']"
+      )) return;
 
       if (e.key === "ArrowLeft") {
         e.preventDefault();
@@ -324,7 +329,7 @@ export default function App() {
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [assessment, current, answers, modal, capture, submit]);
+  }, [assessment, current, answers, modal, busy, capture, submit]);
   const alerts = (
     <>
       {error && (
@@ -555,7 +560,7 @@ export default function App() {
                   [Database, "guardian", "Database Guardian"],
                   [FlaskConical, "pilot", "Pilot / Demo"],
                 ]
-          ) as [typeof LayoutDashboard, string, string][]).map(([Icon, v, label]) => (
+          ) as [typeof LayoutDashboard, string, string][]).filter(([, v]) => v !== "guardian" || data?.user?.guardianOwner === true).map(([Icon, v, label]) => (
             <button
               key={v}
               className={view === v ? "active" : ""}
@@ -919,7 +924,7 @@ export default function App() {
                 setNotice("Check assigned. Copy your class join link to invite students.");
               }} />
             </section>
-          ) : data.user.role === "teacher" && view === "guardian" ? (
+          ) : data.user.guardianOwner === true && view === "guardian" ? (
             <GuardianDashboard api={api} />
           ) : [
               "assignments",
