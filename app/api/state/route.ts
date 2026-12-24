@@ -7,6 +7,10 @@ export async function GET(req: Request) {
     const s = new Service(env.DB! as D1Database, {
       STAFF_INVITE: (env as { STAFF_INVITE?: string }).STAFF_INVITE,
       GUARDIAN_OWNER_USER_ID: env.GUARDIAN_OWNER_USER_ID,
+      AI_API_KEY: env.AI_API_KEY,
+      AI_BASE_URL: env.AI_BASE_URL,
+      AI_MODEL: env.AI_MODEL,
+      AI_TIMEOUT_MS: env.AI_TIMEOUT_MS,
     });
     return Response.json(
       {

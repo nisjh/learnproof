@@ -4,7 +4,7 @@
 
 ## Run locally
 
-Requires Node 22.13+ (Node 24 supported), npm, and Git. No AI API key is needed.
+Requires Node 22.13+ (Node 24 supported), npm, and Git. No AI API key is needed: optional AI features have deterministic offline fallbacks (see [AI and scaling](docs/AI_AND_SCALING.md)).
 
 ```sh
 npm ci
@@ -39,7 +39,8 @@ Email is a login identifier; email verification and email password recovery are 
 - `app/page.tsx`, `app/ui.tsx`: shared shell, assessment runner and retained advanced tools.
 - `app/workspaces.tsx`, `app/check-wizard.tsx`: simple workspaces, class joining and four-step assignment.
 - `lib/question-validation.ts`: supported question formats, answer keys and parallel-form structure validation.
-- `db/schema.ts`, `drizzle/`: database schema and generated migration.
+- `lib/ai/`: optional OpenAI-compatible provider client, validated coaching hints, study plans, class insights and authoring suggestions with offline fallbacks.
+- `db/schema.ts`, `drizzle/`: database schema and generated migrations (including `0004_scale_ai.sql` for `ai_cache` and additive indexes).
 - `tests/`: automated service and HTTP integration verification.
 
 Records are stored server-side. Browser session storage holds only synthetic walkthrough navigation details, never live results or a staff token. Server-issued opaque sessions are hashed in the database; cookies are HttpOnly, SameSite=Strict, Secure on HTTPS, and expire after 24 hours. Student private keys and staff passwords are never returned in dashboards or research exports. Password derivation is PBKDF2-SHA256 with 100,000 iterations and a random salt, within Worker WebCrypto limits. Teacher ownership and explicit researcher grants are checked on every access. Researchers can inspect and export granted sessions and allocate unstarted participants, but cannot control teacher windows, approve questions, or delete records.
@@ -60,7 +61,7 @@ Read [the pilot guide](docs/PILOT_GUIDE.md), [data dictionary](docs/legacy_data_
 
 - All content is generated draft material requiring teacher review. Parallel forms match objective/difficulty patterns, but equivalence is not psychometrically established.
 - Default short forms select five matched items; the complete ten-item forms include transfer. Five-question scores have coarse 20-point resolution. Neither establishes broad mastery.
-- No AI tutor API, LMS integration, email reminders, invasive surveillance, or AI-use detector is implemented. Reminder status and window scheduling are teacher-managed.
+- Optional server-only AI supports practice coaching hints, post-practice study plans, teacher class summaries and authoring suggestions; without `AI_API_KEY` these use deterministic offline fallbacks. AI is excluded from independent checks, diagnostic/probe/mastery decisions and scoring, and only curriculum text, hint history, aggregate counts or authored parameters are sent to a provider. No free-form AI tutor/chat, LMS integration, email reminders, invasive surveillance, or AI-use detector is implemented. Reminder status and window scheduling are teacher-managed.
 - Study/review timers enforce a minimum elapsed interval, not attention. Timing does not guarantee equal engagement.
 - Scores, within-participant gains, group differences, and the complete-case OLS baseline-adjusted difference are descriptive. The OLS model assumes a common baseline slope and unclustered independent residuals; it is not a causal effect. Missingness, selection, prior knowledge, clustering, and small samples can bias results. Approximate normal intervals should not be treated as confirmatory inference.
 - The app does not guarantee independent work in unsupervised mode. Supervised labels record the teacher-selected setting, not technological proof of independence.
@@ -73,9 +74,9 @@ The `vercel/` project builds this frontend using standard Next.js. Its same-orig
 
 ## Diamond Challenge 2027 factoring pilot
 
-The additive `classroom-2027.2` workflow includes confirmatory M1/M2 diagnosis, exact math verification, bounded differentiated practice and unseen reassessment, private reviewed PDF materials, teacher overrides, separate external outcomes and synthetic-safe exports. Apply migration `0002_wise_vapor.sql` after the existing migrations.
+The additive `classroom-2027.2` workflow includes confirmatory M1/M2 diagnosis, exact math verification, bounded differentiated practice and unseen reassessment, private reviewed PDF materials, teacher overrides, separate external outcomes and synthetic-safe exports. Apply migration `0002_wise_vapor.sql` after the existing migrations, then `0003_db_guardian.sql` and `0004_scale_ai.sql` (AI cache and scaling indexes).
 
-Start with [the teacher guide](docs/teacher_pilot_guide.md), [architecture](docs/pilot_architecture.md), [taxonomy](docs/misconception_taxonomy.md), [evaluation protocol](docs/evaluation_protocol.md), [data dictionary](docs/data_dictionary.md), [privacy checklist](docs/pilot_privacy_checklist.md), and [acceptance results](docs/acceptance_test_results.md). The browser guide is `/pilot-guide.html`; legacy checks and their protocol remain available.
+Start with [the teacher guide](docs/teacher_pilot_guide.md), [architecture](docs/pilot_architecture.md), [AI and scaling](docs/AI_AND_SCALING.md), [taxonomy](docs/misconception_taxonomy.md), [evaluation protocol](docs/evaluation_protocol.md), [data dictionary](docs/data_dictionary.md), [privacy checklist](docs/pilot_privacy_checklist.md), and [acceptance results](docs/acceptance_test_results.md). The browser guide is `/pilot-guide.html`; legacy checks and their protocol remain available.
 
 The current release uses the matching classroom backend. See [acceptance results](docs/acceptance_test_results.md) for verification and limitations. Synthetic verification demonstrates software behavior, not educational effectiveness.
 

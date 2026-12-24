@@ -77,7 +77,14 @@ const pct = (a: Row[]) =>
 export class Service {
   constructor(
     public db: D1Database,
-    public config: { STAFF_INVITE?: string; GUARDIAN_OWNER_USER_ID?: string } = {},
+    public config: {
+      STAFF_INVITE?: string;
+      GUARDIAN_OWNER_USER_ID?: string;
+      AI_API_KEY?: string;
+      AI_BASE_URL?: string;
+      AI_MODEL?: string;
+      AI_TIMEOUT_MS?: string | number;
+    } = {},
   ) {}
   async one(sql: string, ...v: unknown[]): Promise<Row | null> {
     return this.db
@@ -101,16 +108,12 @@ export class Service {
   }
   async limit(key: string, max: number) {
     const bucket = Math.floor(now() / 900000);
-    await this.run(
-      "INSERT INTO limits(key,count,expires) VALUES(?,1,?) ON CONFLICT(key) DO UPDATE SET count=count+1",
+    const r = await this.one(
+      "INSERT INTO limits(key,count,expires) VALUES(?,1,?) ON CONFLICT(key) DO UPDATE SET count=count+1 RETURNING count",
       `${key}:${bucket}`,
       now() + 900000,
     );
-    const r = await this.one(
-      "SELECT count FROM limits WHERE key=?",
-      `${key}:${bucket}`,
-    );
-    if (r!.count > max)
+    if (!r || r.count > max)
       fail("Too many attempts. Please try again in 15 minutes.", 429);
   }
   async identity(req: Request) {
@@ -234,22 +237,46 @@ export class Service {
         [groups[i], groups[j]] = [groups[j], groups[i]];
       }
     }
-    for (let i = 0; i < count; i++) {
-      const pid = id(),
-        pin = token().slice(0, 12).toUpperCase(),
-        code = `P${String(existing!.n + i + 1).padStart(3, "0")}`;
-      const group = allocation === "all-b" ? "B" : groups[i];
-      await this.run(
-        "INSERT INTO participants(id,session_id,code,pin_hash,study_group,created) VALUES(?,?,?,?,?,?)",
-        pid,
-        s.id,
-        code,
-        await hash(pin),
-        group,
-        now(),
+    const entries = await Promise.all(
+      Array.from({ length: count }, async (_, i) => {
+        const pid = id(),
+          pin = token().slice(0, 12).toUpperCase();
+        return {
+          id: pid,
+          pin,
+          code: `P${String(existing!.n + i + 1).padStart(3, "0")}`,
+          group: allocation === "all-b" ? "B" : groups[i],
+          pinHash: await hash(pin),
+        };
+      }),
+    );
+    // Batch writes keep roster creation to a bounded number of D1 statements.
+    for (let start = 0; start < entries.length; start += 50) {
+      const stamp = now();
+      await this.db.batch(
+        entries.slice(start, start + 50).map((entry) =>
+          this.db
+            .prepare(
+              "INSERT INTO participants(id,session_id,code,pin_hash,study_group,created) VALUES(?,?,?,?,?,?)",
+            )
+            .bind(
+              entry.id,
+              s.id,
+              entry.code,
+              entry.pinHash,
+              entry.group,
+              stamp,
+            ),
+        ),
       );
-      out.push({ id: pid, code, pin, group });
     }
+    for (const entry of entries)
+      out.push({
+        id: entry.id,
+        code: entry.code,
+        pin: entry.pin,
+        group: entry.group,
+      });
     return out;
   }
   questions(s: Row, stage: string): Question[] {
@@ -575,26 +602,35 @@ export class Service {
         c.id,
         alias,
       );
-      if (member) {
-        await this.limit(`member:${member.id}`, 10);
-        if (
-          (await password(secret, member.password.split(":")[0])) !==
-          member.password
-        )
-          fail("Learning name or password is incorrect.", 401);
-      } else {
+      let created = false;
+      if (!member) {
         if (d.newMember !== true)
           fail("Learning name not found. Choose Join for the first time.");
         const mid = id();
         await this.run(
-          "INSERT INTO class_members(id,class_id,alias,password,created) VALUES(?,?,?,?,?)",
+          "INSERT OR IGNORE INTO class_members(id,class_id,alias,password,created) VALUES(?,?,?,?,?)",
           mid,
           c.id,
           alias,
           await password(secret),
           now(),
         );
-        member = { id: mid };
+        // A concurrent request may have created the same alias first; re-read and verify it.
+        member = await this.one(
+          "SELECT * FROM class_members WHERE class_id=? AND alias=?",
+          c.id,
+          alias,
+        );
+        if (!member) fail("Could not create your learning name. Please retry.");
+        created = member.id === mid;
+      }
+      if (!created) {
+        await this.limit(`member:${member.id}`, 10);
+        if (
+          (await password(secret, member.password.split(":")[0])) !==
+          member.password
+        )
+          fail("Learning name or password is incorrect.", 401);
       }
       const raw = await this.cookie(null, null);
       await this.run(
@@ -639,9 +675,14 @@ export class Service {
           member!.id,
         );
       }
+      if (!p)
+        fail(
+          "This check could not be opened for your account. Ask your teacher for a fresh check.",
+          409,
+        );
       await this.run(
         "UPDATE auth SET participant_id=? WHERE token=?",
-        p!.id,
+        p.id,
         who.token,
       );
       return {};
@@ -1183,6 +1224,16 @@ export class Service {
           s.workflow === "self-paced"
             ? as.filter((a) => a.submitted).map((a) => a.stage)
             : JSON.parse(s.release);
+      const responseRows = await this.all(
+        "SELECT r.* FROM responses r JOIN attempts a ON a.id=r.attempt_id WHERE a.participant_id=?",
+        p.id,
+      );
+      const responsesByAttempt = new Map<string, Row[]>();
+      for (const row of responseRows) {
+        const bucket = responsesByAttempt.get(row.attempt_id) ?? [];
+        bucket.push(row);
+        responsesByAttempt.set(row.attempt_id, bucket);
+      }
       const reports = [];
       for (const a of as) {
         if (!a.submitted) continue;
@@ -1190,10 +1241,7 @@ export class Service {
           reports.push({ stage: a.stage, submitted: true, withheld: true });
           continue;
         }
-        const rows = await this.all(
-          "SELECT * FROM responses WHERE attempt_id=?",
-          a.id,
-        );
+        const rows = responsesByAttempt.get(a.id) ?? [];
         const qs = JSON.parse(s.questions) as Question[];
         reports.push({
           stage: a.stage,
@@ -1413,25 +1461,43 @@ export class Service {
       "SELECT p.*,f.rating,f.text AS survey_text FROM participants p LEFT JOIN feedback f ON f.participant_id=p.id WHERE p.session_id=?",
       sid,
     );
+    const [allAttempts, allPractice, allResponses] = await Promise.all([
+      this.all(
+        "SELECT a.* FROM attempts a JOIN participants p ON p.id=a.participant_id WHERE p.session_id=? ORDER BY a.rowid",
+        sid,
+      ),
+      this.all(
+        "SELECT pr.* FROM practice pr JOIN participants p ON p.id=pr.participant_id WHERE p.session_id=? ORDER BY pr.rowid",
+        sid,
+      ),
+      this.all(
+        "SELECT r.* FROM responses r JOIN attempts a ON a.id=r.attempt_id JOIN participants p ON p.id=a.participant_id WHERE p.session_id=? ORDER BY r.rowid",
+        sid,
+      ),
+    ]);
+    const groupBy = (rows: Row[], key: string) => {
+      const grouped = new Map<string, Row[]>();
+      for (const row of rows) {
+        const bucket = grouped.get(row[key]) ?? [];
+        bucket.push(row);
+        grouped.set(row[key], bucket);
+      }
+      return grouped;
+    };
+    const attemptsByParticipant = groupBy(allAttempts, "participant_id");
+    const practiceByParticipant = groupBy(allPractice, "participant_id");
+    const responsesByAttempt = groupBy(allResponses, "attempt_id");
     const out: Row[] = [];
     for (const p of ps) {
-      const as = await this.all(
-        "SELECT * FROM attempts WHERE participant_id=?",
-        p.id,
-      );
-      const prs = await this.all(
-        "SELECT * FROM practice WHERE participant_id=?",
-        p.id,
-      );
+      const as = attemptsByParticipant.get(p.id) ?? [];
+      const prs = practiceByParticipant.get(p.id) ?? [];
       for (const stage of s.check_type === "quick"
         ? ["baseline"]
         : s.check_type === "independent"
           ? ["immediate"]
           : ["baseline", "immediate", "delayed"]) {
         const a = as.find((a) => a.stage === stage);
-        let rs = a
-          ? await this.all("SELECT * FROM responses WHERE attempt_id=?", a.id)
-          : [];
+        let rs = a ? (responsesByAttempt.get(a.id) ?? []) : [];
         if (!rs.length) rs = [{}];
         for (const r of rs)
           out.push({

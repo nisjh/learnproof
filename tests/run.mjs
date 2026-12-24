@@ -3,6 +3,7 @@ import { DatabaseSync } from "node:sqlite";
 import { mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import assert from "node:assert/strict";
 import { subjects, questionsFor } from "./fixtures/generic-subjects.mjs";
 const dir = mkdtempSync(join(tmpdir(), "learnproof-tests-"));
@@ -14,17 +15,20 @@ await build({
   format: "esm",
   outExtension: { ".js": ".mjs" },
 });
-const { Service } = await import(join(dir, "service.mjs"));
-const { bank, score, brier, numberValue, baselineAdjusted } = await import(
-  join(dir, "content.mjs")
+const load = (name) => import(pathToFileURL(join(dir, name)).href);
+const { Service } = await load("service.mjs");
+const { bank, score, brier, numberValue, baselineAdjusted } = await load(
+  "content.mjs",
 );
 const sqlite = new DatabaseSync(join(dir, "test.sqlite"));
 for (const f of readdirSync("drizzle")
   .filter((f) => f.endsWith(".sql"))
   .sort())
   sqlite.exec(readFileSync("drizzle/" + f, "utf8"));
+let prepares = 0;
 const db = {
   prepare(sql) {
+    prepares++;
     let values = [];
     const self = {
       bind(...v) {
@@ -843,10 +847,10 @@ await build({
   format: "esm",
   outExtension: { ".js": ".mjs" },
 });
-const { verify, rootSet } = await import(join(dir, "math.mjs"));
-const { items, concepts, itemById } = await import(join(dir, "curriculum.mjs"));
-const { diagnose } = await import(join(dir, "diagnosis.mjs"));
-const { decide } = await import(join(dir, "policy.mjs"));
+const { verify, rootSet } = await load("math.mjs");
+const { items, concepts, itemById } = await load("curriculum.mjs");
+const { diagnose } = await load("diagnosis.mjs");
+const { decide } = await load("policy.mjs");
 const attempt = (id, answer) => ({
   id: crypto.randomUUID(),
   itemId: id,
@@ -1443,6 +1447,419 @@ await test("Classroom-sized evidence reads stay below D1's free request limit", 
     assert.ok(queries <= 12, `Dashboard made ${queries} queries`);
   } finally {
     db.prepare = original;
+  }
+});
+await test("scaling: legacy export batches per-session queries and roster writes remain correct", async () => {
+  const demo = await act(null, "demo");
+  const who = await service.identity(request("lp=" + demo.cookie));
+  prepares = 0;
+  const csv = await service.export(who, demo.id);
+  const exportPrepares = prepares;
+  assert.ok(csv.includes("participant_code"));
+  assert.ok(
+    csv.split("\r\n").length > 100,
+    "demo export should include per-response rows",
+  );
+  assert.ok(exportPrepares <= 6, `export made ${exportPrepares} prepare calls`);
+  const rSession = (
+    await act(teacher, "create", {
+      name: "Roster batch",
+      className: "Batch class",
+      synthetic: true,
+    })
+  ).id;
+  const rosterResult = await act(teacher, "roster", {
+    sessionId: rSession,
+    count: 6,
+    allocation: "balanced",
+  });
+  assert.deepEqual(
+    rosterResult.roster.map((p) => p.code),
+    ["P001", "P002", "P003", "P004", "P005", "P006"],
+  );
+  assert.equal(new Set(rosterResult.roster.map((p) => p.id)).size, 6);
+  assert.deepEqual(
+    rosterResult.roster.map((p) => p.group),
+    ["A", "B", "A", "B", "A", "B"],
+  );
+  const rows = await service.all(
+    "SELECT code,pin_hash FROM participants WHERE session_id=? ORDER BY code",
+    rSession,
+  );
+  assert.equal(rows.length, 6);
+  assert.ok(
+    rows.every(
+      (r) => r.pin_hash && !r.pin_hash.includes(rosterResult.roster[0].pin),
+    ),
+  );
+});
+await test("scaling: pilot evidence pagination clamps pages and preserves full export", async () => {
+  const first = await act(pilotTeacher, "pilot-state", {
+    sessionId: pilotId,
+    learnerLimit: 1,
+    learnerOffset: 0,
+  });
+  assert.equal(first.evidence.totalLearners, 2);
+  assert.equal(first.evidence.limit, 1);
+  assert.equal(first.evidence.offset, 0);
+  assert.equal(first.evidence.hasMore, true);
+  assert.equal(first.evidence.learners.length, 1);
+  const second = await act(pilotTeacher, "pilot-state", {
+    sessionId: pilotId,
+    learnerLimit: 1,
+    learnerOffset: 1,
+  });
+  assert.equal(second.evidence.hasMore, false);
+  assert.equal(second.evidence.offset, 1);
+  assert.equal(second.evidence.learners.length, 1);
+  assert.notEqual(
+    second.evidence.learners[0].id,
+    first.evidence.learners[0].id,
+  );
+  const clamped = await act(pilotTeacher, "pilot-state", {
+    sessionId: pilotId,
+    learnerLimit: 9999,
+  });
+  assert.equal(clamped.evidence.limit, 200);
+  assert.equal(clamped.evidence.learners.length, 2);
+  const exported = await act(pilotTeacher, "pilot-evidence-export", {
+    sessionId: pilotId,
+    includeSynthetic: true,
+  });
+  assert.ok(exported.csv.includes(first.evidence.learners[0].code));
+  assert.ok(exported.csv.includes(second.evidence.learners[0].code));
+});
+await test("AI features fall back offline without fetching when no API key is configured", async () => {
+  const realFetch = globalThis.fetch;
+  let fetchCalls = 0;
+  globalThis.fetch = async () => {
+    fetchCalls++;
+    throw new Error("AI fetch should not run when AI is not configured");
+  };
+  try {
+    const learner = pilotEvidence.learners[1];
+    const student = { participant_id: learner.participant_id };
+    const plan = await act(student, "pilot-ai-plan");
+    assert.equal(plan.source, "fallback");
+    assert.equal(plan.cached, false);
+    assert.ok(plan.plan.summary.length > 10);
+    assert.ok(plan.plan.steps.length >= 2 && plan.plan.steps.length <= 4);
+    assert.match(plan.plan.caveat, /not a diagnosis/i);
+    const plan2 = await act(student, "pilot-ai-plan");
+    assert.equal(plan2.cached, true);
+    assert.equal(plan2.source, "fallback");
+    assert.equal(plan2.plan.summary, plan.plan.summary);
+
+    const insights = await act(pilotTeacher, "pilot-ai-insights", {
+      sessionId: pilotId,
+    });
+    assert.equal(insights.source, "fallback");
+    assert.equal(insights.cached, false);
+    assert.ok(insights.insights.findings.length >= 3);
+    assert.ok(insights.insights.nextSteps.length >= 3);
+    assert.match(insights.insights.caveat, /not diagnoses/i);
+    const insights2 = await act(pilotTeacher, "pilot-ai-insights", {
+      sessionId: pilotId,
+    });
+    assert.equal(insights2.cached, true);
+    assert.equal(insights2.source, "fallback");
+
+    const workspace = await act(pilotTeacher, "pilot-state");
+    assert.equal(workspace.aiConfigured, false);
+    const suggested = await act(pilotTeacher, "pilot-ai-suggest", {
+      objective: "Factor quadratics and verify roots.",
+      current: workspace.authoringDefaults,
+    });
+    assert.equal(suggested.source, "fallback");
+    assert.equal(suggested.questions.length, 11);
+    assert.notDeepEqual(suggested.questions, workspace.authoringDefaults);
+    const preview = await act(pilotTeacher, "pilot-assessment-preview", {
+      itemConfig: { variant: "custom", questions: suggested.questions },
+    });
+    assert.ok(preview.questions.length > 0);
+    assert.ok(preview.reviewHash);
+    const suggested2 = await act(pilotTeacher, "pilot-ai-suggest", {
+      objective: "Factor quadratics and verify roots.",
+      current: workspace.authoringDefaults,
+    });
+    assert.equal(suggested2.cached, true);
+    assert.equal(suggested2.source, "fallback");
+    assert.equal(fetchCalls, 0);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+await test("AI-backed hint, plan, insights and suggestions validate output, honor privacy boundaries and cache", async () => {
+  const realFetch = globalThis.fetch;
+  const aiService = new Service(db, {
+    STAFF_INVITE: "test-only-invitation",
+    AI_API_KEY: "test-key",
+    AI_BASE_URL: "https://ai.example.test/v1",
+    AI_MODEL: "test-model",
+    AI_TIMEOUT_MS: 1000,
+  });
+  const aiAct = (who, action, fields = {}) =>
+    aiService.act(request(), { action, ...fields }, who);
+  const calls = [];
+  let reply = null;
+  globalThis.fetch = async (url, init = {}) => {
+    const raw = String(init.body);
+    const body = JSON.parse(raw);
+    const call = { url: String(url), init, body, raw };
+    calls.push(call);
+    if (!reply) throw new Error("Unexpected AI call");
+    const content = reply(call);
+    if (content instanceof Response) return content;
+    return new Response(
+      JSON.stringify({
+        choices: [
+          {
+            message: {
+              content:
+                typeof content === "string" ? content : JSON.stringify(content),
+            },
+          },
+        ],
+      }),
+      { status: 200, headers: { "content-type": "application/json" } },
+    );
+  };
+  try {
+    const demo = await aiAct(null, "pilot-demo");
+    const aiTeacher = await aiService.identity(request("lp=" + demo.cookie));
+    const cls = (await aiService.state(aiTeacher)).classes[0];
+    const aiPilotId = (
+      await aiAct(aiTeacher, "pilot-assignment", {
+        classId: cls.id,
+        name: "AI pilot",
+        reviewed: true,
+        objective: "Factor quadratics and verify roots.",
+        concepts: concepts.map((c) => c.id),
+      })
+    ).id;
+    const alias = "AI_LEARNER_1";
+    const joined = await aiAct(null, "join-class", {
+      code: cls.join_code,
+      alias,
+      password: "ai-learner-secret-password",
+      newMember: true,
+    });
+    let studentWho = await aiService.identity(request("lp=" + joined.cookie));
+    await aiAct(studentWho, "open-check", { sessionId: aiPilotId });
+    studentWho = await aiService.identity(request("lp=" + joined.cookie));
+    assert.ok(studentWho.participant_id);
+    const reverseSigns = (answer) =>
+      answer.replace(/([+-])(\d+)/g, (_, sign, n) =>
+        (sign === "+" ? "-" : "+") + n,
+      );
+    let state = await aiAct(studentWho, "pilot-state");
+    assert.equal(state.aiConfigured, true);
+    for (
+      let step = 0;
+      step < 16 &&
+      state.current &&
+      state.current.phase !== "practice";
+      step++
+    ) {
+      const item = itemById(state.current.id);
+      const answer = ["ds", "ps1"].includes(item.id)
+        ? reverseSigns(item.answer)
+        : item.answer;
+      await aiAct(studentWho, "pilot-answer", {
+        decisionId: state.decisionId,
+        answer,
+        confidence: 80,
+      });
+      state = await aiAct(studentWho, "pilot-state");
+    }
+    assert.equal(state.current.phase, "practice");
+    const practiceItem = itemById(state.current.id);
+    const decisionId = state.decisionId;
+
+    reply = () => ({
+      hint: "Look at how the sign of each constant changes the middle term when you expand.",
+    });
+    const hint1 = await aiAct(studentWho, "pilot-ai-hint", { decisionId });
+    assert.equal(hint1.source, "ai");
+    assert.equal(
+      hint1.hint,
+      "Look at how the sign of each constant changes the middle term when you expand.",
+    );
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].url, "https://ai.example.test/v1/chat/completions");
+    assert.equal(calls[0].init.method, "POST");
+    assert.equal(calls[0].init.headers.authorization, "Bearer test-key");
+    assert.equal(calls[0].body.model, "test-model");
+    assert.ok(calls[0].raw.includes("Factor signs"));
+    assert.ok(!calls[0].raw.includes(alias));
+    assert.ok(!calls[0].raw.includes(aiTeacher.username));
+    assert.ok(!calls[0].raw.includes(practiceItem.answer));
+    state = await aiAct(studentWho, "pilot-state");
+    assert.equal(state.aiHints.length, 1);
+    assert.equal(state.aiHints[0].source, "ai");
+    assert.equal(state.aiHintLimit, 2);
+
+    reply = () => ({
+      hint: `The final answer is ${practiceItem.answer}.`,
+    });
+    const hint2 = await aiAct(studentWho, "pilot-ai-hint", { decisionId });
+    assert.equal(hint2.source, "fallback");
+    assert.ok(!hint2.hint.includes(practiceItem.answer));
+    assert.equal(calls.length, 2);
+    state = await aiAct(studentWho, "pilot-state");
+    assert.equal(state.aiHints.length, 2);
+    assert.equal(state.aiHints[1].source, "fallback");
+    await assert.rejects(
+      aiAct(studentWho, "pilot-ai-hint", { decisionId }),
+      /limit/i,
+    );
+    assert.equal(calls.length, 2);
+
+    await aiAct(studentWho, "pilot-answer", {
+      decisionId,
+      answer: practiceItem.answer,
+      confidence: 80,
+    });
+    state = await aiAct(studentWho, "pilot-state");
+    while (state.current) {
+      const item = itemById(state.current.id);
+      await aiAct(studentWho, "pilot-answer", {
+        decisionId: state.decisionId,
+        answer: item.answer,
+        confidence: 80,
+      });
+      state = await aiAct(studentWho, "pilot-state");
+    }
+    assert.equal(state.decision.kind, "complete");
+    assert.equal(
+      state.attempts.find((a) => a.itemId === practiceItem.id).hintCount,
+      2,
+    );
+
+    reply = () => ({
+      summary:
+        "You finished the reassessment; keep retrieval active with mixed problems.",
+      steps: [
+        "Check the sign of the middle coefficient after expanding.",
+        "Solve one fresh quadratic without hints.",
+        "Explain why each root makes a factor zero.",
+      ],
+    });
+    const beforePlan = calls.length;
+    const plan = await aiAct(studentWho, "pilot-ai-plan");
+    assert.equal(plan.source, "ai");
+    assert.equal(plan.cached, false);
+    assert.equal(plan.plan.steps.length, 3);
+    assert.match(plan.plan.caveat, /not a diagnosis/i);
+    assert.equal(calls.length, beforePlan + 1);
+    const planRaw = calls.at(-1).raw;
+    assert.ok(!planRaw.includes(alias));
+    assert.ok(!planRaw.includes(aiTeacher.username));
+    assert.ok(!planRaw.includes(practiceItem.answer));
+    const plan2 = await aiAct(studentWho, "pilot-ai-plan");
+    assert.equal(plan2.cached, true);
+    assert.equal(plan2.source, "ai");
+    assert.equal(calls.length, beforePlan + 1);
+
+    reply = () => ({
+      headline:
+        "One learner completed the reassessment; keep checking sign reasoning.",
+      findings: [
+        "One learner completed the assigned reassessment path.",
+        "Factor-sign evidence was observed during practice.",
+        "Hint use was recorded during the practice item.",
+      ],
+      nextSteps: [
+        "Review the sign of the middle coefficient in a fresh example.",
+        "Reassess with unfamiliar items under the same conditions.",
+        "Check whether hints were needed before claiming mastery.",
+      ],
+    });
+    const beforeInsights = calls.length;
+    const insights = await aiAct(aiTeacher, "pilot-ai-insights", {
+      sessionId: aiPilotId,
+    });
+    assert.equal(insights.source, "ai");
+    assert.equal(insights.cached, false);
+    assert.equal(insights.insights.findings.length, 3);
+    assert.equal(insights.insights.nextSteps.length, 3);
+    assert.equal(calls.length, beforeInsights + 1);
+    const insightRaw = calls.at(-1).raw;
+    assert.ok(!insightRaw.includes(alias));
+    assert.ok(!insightRaw.includes(aiTeacher.username));
+    assert.ok(!insightRaw.includes(practiceItem.answer));
+    assert.ok(insightRaw.includes("policyVersion"));
+    const insights2 = await aiAct(aiTeacher, "pilot-ai-insights", {
+      sessionId: aiPilotId,
+    });
+    assert.equal(insights2.cached, true);
+    assert.equal(calls.length, beforeInsights + 1);
+
+    const defaults = (await aiAct(aiTeacher, "pilot-state"))
+      .authoringDefaults;
+    const fresh = [
+      { id: "ds", a: -9, b: 2 },
+      { id: "dz", a: 8, b: 3 },
+      { id: "ps1", a: -4, b: 1 },
+      { id: "ps2", a: -7, b: 3 },
+      { id: "pz1", a: 4, b: 1 },
+      { id: "is1", a: 5, b: -1 },
+      { id: "is2", a: -5, b: 2 },
+      { id: "iz2", a: 4, b: 3 },
+      { id: "ms1", a: -9, b: 4 },
+      { id: "ms2", a: -10, b: 3 },
+      { id: "mz1", a: 7, b: 4 },
+    ];
+    reply = () => ({
+      questions: fresh,
+      rationale: "Fresh constants keep reassessment equations distinct.",
+    });
+    const beforeSuggest = calls.length;
+    const suggested = await aiAct(aiTeacher, "pilot-ai-suggest", {
+      objective: "Factor unfamiliar quadratics.",
+      current: defaults,
+    });
+    assert.equal(suggested.source, "ai");
+    assert.equal(suggested.cached, false);
+    assert.equal(suggested.questions.length, 11);
+    assert.equal(
+      suggested.rationale,
+      "Fresh constants keep reassessment equations distinct.",
+    );
+    assert.equal(calls.length, beforeSuggest + 1);
+    assert.ok(!calls.at(-1).raw.includes(alias));
+    const preview = await aiAct(aiTeacher, "pilot-assessment-preview", {
+      itemConfig: { variant: "custom", questions: suggested.questions },
+    });
+    assert.ok(preview.reviewHash);
+    const previewFresh = await aiAct(aiTeacher, "pilot-assessment-preview", {
+      itemConfig: { variant: "custom", questions: fresh },
+    });
+    assert.equal(previewFresh.reviewHash, preview.reviewHash);
+    const suggestedCached = await aiAct(aiTeacher, "pilot-ai-suggest", {
+      objective: "Factor unfamiliar quadratics.",
+      current: defaults,
+    });
+    assert.equal(suggestedCached.cached, true);
+    assert.equal(calls.length, beforeSuggest + 1);
+
+    reply = () => ({
+      questions: defaults.map((q) => ({ id: q.id, a: 0, b: 0 })),
+      rationale: "invalid",
+    });
+    const fallback = await aiAct(aiTeacher, "pilot-ai-suggest", {
+      objective: "Use a different objective for zeros.",
+      current: defaults,
+    });
+    assert.equal(fallback.source, "fallback");
+    assert.equal(fallback.questions.length, 11);
+    assert.notDeepEqual(fallback.questions, defaults);
+    const fallbackPreview = await aiAct(aiTeacher, "pilot-assessment-preview", {
+      itemConfig: { variant: "custom", questions: fallback.questions },
+    });
+    assert.ok(fallbackPreview.reviewHash);
+  } finally {
+    globalThis.fetch = realFetch;
   }
 });
 console.log(

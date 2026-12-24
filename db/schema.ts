@@ -4,6 +4,7 @@ import {
   integer,
   real,
   uniqueIndex,
+  index,
 } from "drizzle-orm/sqlite-core";
 export const users = sqliteTable("users", {
   id: text("id").primaryKey(),
@@ -12,19 +13,32 @@ export const users = sqliteTable("users", {
   role: text("role").notNull(),
   synthetic: integer("synthetic").notNull().default(0),
 });
-export const auth = sqliteTable("auth", {
-  token: text("token").primaryKey(),
-  userId: text("user_id"),
-  participantId: text("participant_id"),
-  memberId: text("member_id"),
-  expires: integer("expires").notNull(),
-});
-export const classes = sqliteTable("classes", {
-  id: text("id").primaryKey(),
-  owner: text("owner").notNull(),
-  name: text("name").notNull(),
-  joinCode: text("join_code").unique(),
-});
+export const auth = sqliteTable(
+  "auth",
+  {
+    token: text("token").primaryKey(),
+    userId: text("user_id"),
+    participantId: text("participant_id"),
+    memberId: text("member_id"),
+    expires: integer("expires").notNull(),
+  },
+  (t) => [
+    index("auth_user_idx").on(t.userId),
+    index("auth_participant_idx").on(t.participantId),
+    index("auth_member_idx").on(t.memberId),
+    index("auth_expires_idx").on(t.expires),
+  ],
+);
+export const classes = sqliteTable(
+  "classes",
+  {
+    id: text("id").primaryKey(),
+    owner: text("owner").notNull(),
+    name: text("name").notNull(),
+    joinCode: text("join_code").unique(),
+  },
+  (t) => [index("classes_owner_idx").on(t.owner)],
+);
 export const sessions = sqliteTable("sessions", {
   id: text("id").primaryKey(),
   owner: text("owner").notNull(),
@@ -54,14 +68,20 @@ export const sessions = sqliteTable("sessions", {
   interpretMinutes: real("interpret_minutes"),
   teacherRating: integer("teacher_rating"),
   teacherFeedback: text("teacher_feedback"),
-});
+}, (t) => [
+  index("sessions_owner_idx").on(t.owner),
+  index("sessions_class_created_idx").on(t.classId, t.created),
+]);
 export const grants = sqliteTable(
   "grants",
   {
     sessionId: text("session_id").notNull(),
     userId: text("user_id").notNull(),
   },
-  (t) => [uniqueIndex("grant_unique").on(t.sessionId, t.userId)],
+  (t) => [
+    uniqueIndex("grant_unique").on(t.sessionId, t.userId),
+    index("grants_user_idx").on(t.userId),
+  ],
 );
 export const participants = sqliteTable(
   "participants",
@@ -99,18 +119,24 @@ export const attempts = sqliteTable(
   },
   (t) => [uniqueIndex("attempt_unique").on(t.participantId, t.stage)],
 );
-export const responses = sqliteTable("responses", {
-  id: text("id").primaryKey(),
-  attemptId: text("attempt_id").notNull(),
-  questionId: text("question_id").notNull(),
-  concept: text("concept").notNull(),
-  answer: text("answer").notNull(),
-  correct: integer("correct").notNull(),
-  confidence: integer("confidence").notNull(),
-  timeMs: integer("time_ms").notNull(),
-  misconception: text("misconception"),
-  classification: text("classification").notNull(),
-});
+export const responses = sqliteTable(
+  "responses",
+  {
+    id: text("id").primaryKey(),
+    attemptId: text("attempt_id").notNull(),
+    questionId: text("question_id").notNull(),
+    concept: text("concept").notNull(),
+    answer: text("answer").notNull(),
+    correct: integer("correct").notNull(),
+    confidence: integer("confidence").notNull(),
+    timeMs: integer("time_ms").notNull(),
+    misconception: text("misconception"),
+    classification: text("classification").notNull(),
+  },
+  (t) => [
+    index("responses_attempt_question_idx").on(t.attemptId, t.questionId),
+  ],
+);
 export const practice = sqliteTable(
   "practice",
   {
@@ -130,11 +156,15 @@ export const feedback = sqliteTable("feedback", {
   text: text("text").notNull(),
   created: integer("created").notNull(),
 });
-export const limits = sqliteTable("limits", {
-  key: text("key").primaryKey(),
-  count: integer("count").notNull(),
-  expires: integer("expires").notNull(),
-});
+export const limits = sqliteTable(
+  "limits",
+  {
+    key: text("key").primaryKey(),
+    count: integer("count").notNull(),
+    expires: integer("expires").notNull(),
+  },
+  (t) => [index("limits_expires_idx").on(t.expires)],
+);
 
 export const classMembers = sqliteTable(
   "class_members",
@@ -157,35 +187,39 @@ export const teacherDrafts = sqliteTable("teacher_drafts", {
 // Additive pilot subsystem: legacy sessions remain unchanged.
 export const pilotAssignments = sqliteTable('pilot_assignments', {
  sessionId:text('session_id').primaryKey(),objective:text('objective').notNull(),concepts:text('concepts').notNull(),materialId:text('material_id'),policyVersion:text('policy_version').notNull(),approvedAt:integer('approved_at').notNull(),
-});
+},t=>[index('pilot_assignments_material_idx').on(t.materialId)]);
 export const pilotMaterials=sqliteTable('pilot_materials',{
  id:text('id').primaryKey(),owner:text('owner').notNull(),name:text('name').notNull(),data:text('data').notNull(),size:integer('size').notNull(),extracted:text('extracted').notNull(),extractionStatus:text('extraction_status').notNull(),concepts:text('concepts').notNull(),objective:text('objective'),approved:integer('approved').notNull().default(0),created:integer('created').notNull(),expires:integer('expires').notNull(),
-});
+},t=>[index('pilot_materials_owner_idx').on(t.owner,t.created)]);
 export const pilotRuns=sqliteTable('pilot_runs',{
  id:text('id').primaryKey(),participantId:text('participant_id').notNull().unique(),sessionId:text('session_id').notNull(),created:integer('created').notNull(),
-});
+},t=>[index('pilot_runs_session_idx').on(t.sessionId)]);
 export const pilotDecisions=sqliteTable('pilot_decisions',{
  id:text('id').primaryKey(),runId:text('run_id').notNull(),sequence:integer('sequence').notNull(),itemId:text('item_id'),decision:text('decision').notNull(),created:integer('created').notNull(),
 },t=>[uniqueIndex('pilot_decision_sequence').on(t.runId,t.sequence)]);
 export const pilotAttempts=sqliteTable('pilot_attempts',{
  id:text('id').primaryKey(),runId:text('run_id').notNull(),decisionId:text('decision_id').notNull().unique(),itemId:text('item_id').notNull(),answer:text('answer').notNull(),confidence:integer('confidence').notNull(),verification:text('verification').notNull(),reasoning:text('reasoning'),elapsedMs:integer('elapsed_ms'),hintCount:integer('hint_count').notNull(),created:integer('created').notNull(),
-},t=>[uniqueIndex('pilot_item_once').on(t.runId,t.itemId)]);
+},t=>[uniqueIndex('pilot_item_once').on(t.runId,t.itemId),index('pilot_attempts_run_idx').on(t.runId,t.created)]);
 export const pilotEvents=sqliteTable('pilot_events',{
  id:text('id').primaryKey(),runId:text('run_id').notNull(),itemId:text('item_id'),kind:text('kind').notNull(),data:text('data').notNull(),created:integer('created').notNull(),
-});
+},t=>[index('pilot_events_run_idx').on(t.runId,t.created),index('pilot_events_item_idx').on(t.runId,t.itemId,t.kind)]);
 export const pilotReviews=sqliteTable('pilot_reviews',{
  id:text('id').primaryKey(),runId:text('run_id').notNull(),teacherId:text('teacher_id').notNull(),misconception:text('misconception').notNull(),action:text('action').notNull(),reason:text('reason').notNull(),created:integer('created').notNull(),
-});
+},t=>[index('pilot_reviews_run_idx').on(t.runId,t.created)]);
 export const pilotCohorts=sqliteTable('pilot_cohorts',{
  id:text('id').primaryKey(),owner:text('owner').notNull(),name:text('name').notNull(),synthetic:integer('synthetic').notNull(),created:integer('created').notNull(),
-});
-export const pilotCohortGrants=sqliteTable('pilot_cohort_grants',{cohortId:text('cohort_id').notNull(),userId:text('user_id').notNull()},t=>[uniqueIndex('pilot_cohort_grant').on(t.cohortId,t.userId)]);
+},t=>[index('pilot_cohorts_owner_idx').on(t.owner)]);
+export const pilotCohortGrants=sqliteTable('pilot_cohort_grants',{cohortId:text('cohort_id').notNull(),userId:text('user_id').notNull()},t=>[uniqueIndex('pilot_cohort_grant').on(t.cohortId,t.userId),index('pilot_cohort_grants_user_idx').on(t.userId)]);
 export const pilotOutcomes=sqliteTable('pilot_outcomes',{
  id:text('id').primaryKey(),cohortId:text('cohort_id').notNull(),alias:text('alias').notNull(),condition:text('condition').notNull(),baseline:real('baseline'),post:real('post'),delayed:real('delayed'),independent:integer('independent').notNull(),source:text('source').notNull(),assessmentDate:text('assessment_date').notNull(),created:integer('created').notNull(),
 },t=>[uniqueIndex('pilot_outcome_alias').on(t.cohortId,t.alias)]);
 export const pilotWalkthroughs=sqliteTable('pilot_walkthroughs',{
  id:text('id').primaryKey(),owner:text('owner').notNull(),task:text('task').notNull(),completed:integer('completed').notNull(),durationMs:integer('duration_ms'),confusion:text('confusion'),comment:text('comment'),suggestion:text('suggestion'),externalConsent:integer('external_consent').notNull(),version:text('version').notNull(),created:integer('created').notNull(),
-});
+},t=>[index('pilot_walkthroughs_owner_idx').on(t.owner,t.created)]);
 export const pilotAudit=sqliteTable('pilot_audit',{
  id:text('id').primaryKey(),owner:text('owner').notNull(),entityId:text('entity_id').notNull(),action:text('action').notNull(),created:integer('created').notNull(),
-});
+},t=>[index('pilot_audit_owner_idx').on(t.owner),index('pilot_audit_entity_idx').on(t.entityId)]);
+// Server-side cache for optional AI features; holds only generated summaries or suggestions, never student records.
+export const aiCache=sqliteTable('ai_cache',{
+ key:text('key').primaryKey(),fingerprint:text('fingerprint').notNull(),payload:text('payload').notNull(),source:text('source').notNull(),model:text('model'),expires:integer('expires').notNull(),created:integer('created').notNull(),
+},t=>[index('ai_cache_expires_idx').on(t.expires)]);

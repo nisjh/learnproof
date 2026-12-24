@@ -4,7 +4,7 @@ Version `classroom-2027.2`, 5 November 2026. This is an additive workflow in the
 
 ## Boundaries
 
-The React UI calls same-origin `/api/action`, `/api/state` and `/api/material`. The Vercel Next gateway forwards only application session cookies to the existing Sites Worker. `Service` authenticates and enforces existing class/session ownership; `PilotService` implements the classroom adaptive workflow. The legacy pilot_* naming does not designate a separate simulation system. D1 stores structured evidence and small private PDFs. No LLM, vector database, new auth provider or external student-content processor is used.
+The React UI calls same-origin `/api/action`, `/api/state` and `/api/material`. The Vercel Next gateway forwards only application session cookies to the existing Sites Worker. `Service` authenticates and enforces existing class/session ownership; `PilotService` implements the classroom adaptive workflow. The legacy pilot_* naming does not designate a separate simulation system. D1 stores structured evidence, small private PDFs and short-lived derived AI cache entries. An optional server-only OpenAI-compatible provider may supply practice hints, study plans, aggregate teacher insights and authoring suggestions; without `AI_API_KEY` every feature uses a deterministic fallback. No vector database, new auth provider or external student-content processor is used, and AI never participates in independent checks, diagnosis, mastery, scoring or policy.
 
 - `lib/pilot/types.ts`: domain contracts.
 - `assessment.ts`: constrained teacher authoring, generated answer keys, approval receipts and immutable published question snapshots.
@@ -15,6 +15,7 @@ The React UI calls same-origin `/api/action`, `/api/state` and `/api/material`. 
 - `materials.ts`: bounded PDF validation and limited extraction; manual fallback.
 - `service.ts`: authorization, decisions, attempts, events, reviews, materials, cohorts and exports.
 - `csv.ts`: bounded external import and spreadsheet-formula-safe CSV output.
+- `lib/ai/provider.ts`, `coach.ts`, `plan.ts`, `insights.ts`, `suggest.ts`: optional provider client, validated outputs, answer-leak guard and deterministic fallbacks. See [AI and scaling](AI_AND_SCALING.md).
 - `app/pilot-workspace.tsx`, `app/pilot-student.tsx`: teacher and student flows.
 
 ## Concept graph and selection
@@ -27,7 +28,7 @@ Historical diagnostic evidence is retained after improvement. Separate mastery c
 
 ## Persistence and migration
 
-Apply `drizzle/0002_wise_vapor.sql` after migrations 0000–0001. It creates 12 additive `pilot_*` tables: assignments, materials, runs, decisions, attempts, events, reviews, cohorts, cohort grants, outcomes, walkthroughs, audit. Existing tables and records remain intact. New sessions use `workflow=adaptive` and `check_type=pilot`.
+Apply `drizzle/0002_wise_vapor.sql` after migrations 0000–0001. It creates 12 additive `pilot_*` tables: assignments, materials, runs, decisions, attempts, events, reviews, cohorts, cohort grants, outcomes, walkthroughs, audit. Apply `0003_db_guardian.sql` and `0004_scale_ai.sql` after it; `0004` adds the `ai_cache` table and additive indexes on authentication, session, response, rate-limit and pilot lookup paths without rewriting existing rows. Existing tables and records remain intact. New sessions use `workflow=adaptive` and `check_type=pilot`.
 
 Each run belongs to one existing participant/session. A unique decision sequence persists the policy explanation before answering. Unique run/item and decision IDs reject duplicate first submissions. Hint events are idempotent by decision and hint level. Revisions/reflections are bounded and separate. The current student response contains only the issued question; answer keys are released only after submission. Staff access is session-scoped. Cohort research access requires a separate explicit grant.
 
@@ -41,7 +42,11 @@ Files expire for download/assignment use after 90 days. Expiry is not an automat
 
 The owner approved a fresh Cloudflare D1 database on 5 November 2026, preserving old data on Sites. The same Worker and schema now deploy directly to the owner's Cloudflare account; the Vercel gateway selects the backend through server-only `LEARNPROOF_BACKEND_URL`. See [deployment status and resources](cloudflare_deployment.md). Backend updates and migrations precede the matching frontend release.
 
-The review branch disables automatic Vercel deployment. Production remains tied to `main`. Hosted browser verification covers the actual gateway, backend and database before release. The teacher evidence endpoint uses bounded bulk reads so query count does not grow with the number of learners. Teacher reads project the existing diagnosis/adaptation policy without issuing student questions or creating response evidence.
+The review branch disables automatic Vercel deployment. Production remains tied to `main`. Hosted browser verification covers the actual gateway, backend and database before release. The teacher evidence endpoint uses bounded bulk reads and paginated learner pages (default 100, max 200, with total count) so query count and response size do not grow with the number of learners; full exports still batch all pages internally. Teacher reads project the existing diagnosis/adaptation policy without issuing student questions or creating response evidence.
+
+## Optional AI and caching
+
+Practice hints are limited to the practice phase and capped at two per item; hints that leak the answer or target expression are rejected locally and replaced by fallback text. Plans, class insights and authoring suggestions are schema-validated, cached in `ai_cache` (24 hours for AI output, 10 minutes for fallbacks, keyed by provider fingerprint plus content hash) and rate-limited on cache misses. Provider input excludes names, aliases, emails, submitted answers, reasoning, reflections and PDF contents; see [AI and scaling](AI_AND_SCALING.md) for exact payloads and limits.
 
 ## One classroom workflow
 

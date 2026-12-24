@@ -16,6 +16,11 @@ import { decide, POLICY_VERSION } from "./policy";
 import { inspectPdf } from "./materials";
 import { csv, parseEvaluationCsv, dictionary } from "./csv";
 import type { Attempt, TeacherReview, AdaptationDecision } from "./types";
+import { AI_HINT_LIMIT, generateHint, type HintContext } from "../ai/coach";
+import { generateInsights, type InsightInput } from "../ai/insights";
+import { generatePlan, type PlanInput } from "../ai/plan";
+import { aiEnabled, aiFingerprint } from "../ai/provider";
+import { generateSuggestions, normalizeParameters } from "../ai/suggest";
 // Legacy API projections combine different row shapes; keep this compatibility boundary explicit.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type R = Record<string, any>;
@@ -63,6 +68,66 @@ function parseHistory(rows: R[], reviews: R[], events: R[]) {
 }
 export class PilotService {
   constructor(public core: Service) {}
+  /**
+   * Caches generated summaries/suggestions keyed by content fingerprint. Only
+   * derived text is stored; learner records are never written to the cache.
+   * Rate limits run on cache misses only so repeated reads stay cheap.
+   */
+  async aiCached<T extends R>(
+    key: string,
+    fingerprint: string,
+    fallbackTtlMs: number,
+    produce: () => Promise<{
+      payload: T;
+      source: "ai" | "fallback";
+      model?: string;
+    }>,
+    onMiss?: () => Promise<void>,
+  ): Promise<T & { source: "ai" | "fallback"; model?: string; cached: boolean }> {
+    const stamp = now();
+    const hit = await this.core.one(
+      "SELECT * FROM ai_cache WHERE key=? AND fingerprint=? AND expires>?",
+      key,
+      fingerprint,
+      stamp,
+    );
+    if (hit) {
+      const payload = JSON.parse(hit.payload) as T;
+      return {
+        ...payload,
+        source: hit.source as "ai" | "fallback",
+        ...(hit.model ? { model: hit.model as string } : {}),
+        cached: true,
+      };
+    }
+    if (onMiss) await onMiss();
+    const result = await produce();
+    const ttl = result.source === "ai" ? 86400000 : fallbackTtlMs;
+    await this.core.db.batch([
+      this.core.db
+        .prepare(
+          "INSERT INTO ai_cache(key,fingerprint,payload,source,model,expires,created) VALUES(?,?,?,?,?,?,?) ON CONFLICT(key) DO UPDATE SET fingerprint=excluded.fingerprint,payload=excluded.payload,source=excluded.source,model=excluded.model,expires=excluded.expires,created=excluded.created",
+        )
+        .bind(
+          key,
+          fingerprint,
+          JSON.stringify(result.payload),
+          result.source,
+          result.model ?? null,
+          stamp + ttl,
+          stamp,
+        ),
+      this.core.db
+        .prepare("DELETE FROM ai_cache WHERE expires<=?")
+        .bind(stamp),
+    ]);
+    return {
+      ...result.payload,
+      source: result.source,
+      ...(result.model ? { model: result.model } : {}),
+      cached: false,
+    };
+  }
   async audit(owner: string, entity: string, action: string) {
     await this.core.run(
       "INSERT INTO pilot_audit(id,owner,entity_id,action,created) VALUES(?,?,?,?,?)",
@@ -203,6 +268,18 @@ export class PilotService {
       hints: h.events
         .filter((e) => e.kind === "hint" && e.item_id === h.decision.itemId)
         .map((e) => e.data.text),
+      aiHints: h.events
+        .filter(
+          (e) => e.kind === "ai_hint" && e.item_id === h.decision.itemId,
+        )
+        .map((e) => ({
+          id: e.id,
+          text: e.data.text,
+          source: e.data.source,
+          level: e.data.level,
+        })),
+      aiHintLimit: AI_HINT_LIMIT,
+      aiConfigured: aiEnabled(this.core.config),
       attempts: h.attempts.map((a) => ({
         ...a,
         item: publicItem(itemById(a.itemId)),
@@ -213,15 +290,41 @@ export class PilotService {
       policyVersion: POLICY_VERSION,
     };
   }
-  async evidence(who: R | null, sid: string) {
+  async evidence(
+    who: R | null,
+    sid: string,
+    page?: { limit?: number; offset?: number },
+  ) {
     const s = await this.core.session(sid, who);
     if (s.workflow !== "adaptive") fail("Select a pilot assignment.");
-    const runs = await this.core.all(
-      "SELECT r.*,p.code FROM pilot_runs r JOIN participants p ON p.id=r.participant_id WHERE r.session_id=? ORDER BY p.code",
-      sid,
-    );
-    // Read the whole authorized assessment in a bounded number of queries.
-    // Per-learner queries exceeded D1's free invocation limit for ordinary classes.
+    const paged = !!page;
+    const wantedLimit = page?.limit == null ? NaN : Number(page.limit);
+    const limit = paged
+      ? Number.isFinite(wantedLimit)
+        ? Math.min(200, Math.max(1, Math.floor(wantedLimit)))
+        : 100
+      : -1;
+    const wantedOffset = page?.offset == null ? 0 : Number(page.offset);
+    const offset =
+      paged && Number.isFinite(wantedOffset)
+        ? Math.min(1_000_000, Math.max(0, Math.floor(wantedOffset)))
+        : 0;
+    // Read the authorized assessment in a bounded number of queries, and only
+    // load the requested learner page when one is specified.
+    const [totalRow, runs] = await Promise.all([
+      this.core.one(
+        "SELECT COUNT(*) AS n FROM pilot_runs r JOIN participants p ON p.id=r.participant_id WHERE r.session_id=?",
+        sid,
+      ),
+      this.core.all(
+        "SELECT r.*,p.code FROM pilot_runs r JOIN participants p ON p.id=r.participant_id WHERE r.session_id=? ORDER BY p.code LIMIT ? OFFSET ?",
+        sid,
+        limit,
+        offset,
+      ),
+    ]);
+    const pageCte =
+      "WITH page AS (SELECT r.id FROM pilot_runs r JOIN participants p ON p.id=r.participant_id WHERE r.session_id=? ORDER BY p.code LIMIT ? OFFSET ?) ";
     const [assignment, attempts, reviews, events, decisions] =
       await Promise.all([
         this.core.one(
@@ -229,20 +332,32 @@ export class PilotService {
           sid,
         ),
         this.core.all(
-          "SELECT a.* FROM pilot_attempts a JOIN pilot_runs r ON r.id=a.run_id WHERE r.session_id=? ORDER BY a.created,a.id",
+          pageCte +
+            "SELECT a.* FROM pilot_attempts a JOIN page ON page.id=a.run_id ORDER BY a.created,a.id",
           sid,
+          limit,
+          offset,
         ),
         this.core.all(
-          "SELECT a.* FROM pilot_reviews a JOIN pilot_runs r ON r.id=a.run_id WHERE r.session_id=? ORDER BY a.created,a.id",
+          pageCte +
+            "SELECT a.* FROM pilot_reviews a JOIN page ON page.id=a.run_id ORDER BY a.created,a.id",
           sid,
+          limit,
+          offset,
         ),
         this.core.all(
-          "SELECT a.* FROM pilot_events a JOIN pilot_runs r ON r.id=a.run_id WHERE r.session_id=? ORDER BY a.created,a.id",
+          pageCte +
+            "SELECT a.* FROM pilot_events a JOIN page ON page.id=a.run_id ORDER BY a.created,a.id",
           sid,
+          limit,
+          offset,
         ),
         this.core.all(
-          "SELECT a.* FROM pilot_decisions a JOIN pilot_runs r ON r.id=a.run_id WHERE r.session_id=? ORDER BY a.created,a.sequence",
+          pageCte +
+            "SELECT a.* FROM pilot_decisions a JOIN page ON page.id=a.run_id ORDER BY a.created,a.sequence",
           sid,
+          limit,
+          offset,
         ),
       ]);
     const group = (rows: R[]) => {
@@ -262,9 +377,14 @@ export class PilotService {
     ].map(group);
     const bank = assessmentItems(s as { questions: string });
     const itemById = (id: string) => getItem(id, bank);
+    const totalLearners = Number(totalRow?.n ?? 0);
     return {
       session: s,
       assignment,
+      totalLearners,
+      limit: paged ? limit : totalLearners,
+      offset,
+      hasMore: paged && offset + runs.length < totalLearners,
       learners: runs.map((r) => {
         const h = parseHistory(
           attemptGroups.get(r.id) ?? [],
@@ -313,10 +433,15 @@ export class PilotService {
       }),
     };
   }
-  async workspace(who: R | null, sid?: string) {
+  async workspace(
+    who: R | null,
+    sid?: string,
+    page?: { limit?: number; offset?: number },
+  ) {
     await this.core.staff(who);
     return {
       version: POLICY_VERSION,
+      aiConfigured: aiEnabled(this.core.config),
       concepts,
       authoringDefaults,
       templates: who!.role === "teacher" ? items : items.map(publicItem),
@@ -333,7 +458,7 @@ export class PilotService {
         "SELECT * FROM pilot_walkthroughs WHERE owner=? ORDER BY created DESC",
         who!.user_id,
       ),
-      evidence: sid ? await this.evidence(who, sid) : null,
+      evidence: sid ? await this.evidence(who, sid, page) : null,
     };
   }
   async cleanupSession(sid: string) {
@@ -341,8 +466,8 @@ export class PilotService {
       "SELECT id FROM pilot_runs WHERE session_id=?",
       sid,
     );
-    const statements = runs.flatMap((r) =>
-      [
+    const statements = runs.flatMap((r) => [
+      ...[
         "pilot_attempts",
         "pilot_decisions",
         "pilot_events",
@@ -350,7 +475,8 @@ export class PilotService {
       ].map((t) =>
         this.core.db.prepare(`DELETE FROM ${t} WHERE run_id=?`).bind(r.id),
       ),
-    );
+      this.core.db.prepare("DELETE FROM ai_cache WHERE key=?").bind(`plan:${r.id}`),
+    ]);
     statements.push(
       this.core.db
         .prepare("DELETE FROM pilot_runs WHERE session_id=?")
@@ -358,6 +484,9 @@ export class PilotService {
       this.core.db
         .prepare("DELETE FROM pilot_assignments WHERE session_id=?")
         .bind(sid),
+      this.core.db
+        .prepare("DELETE FROM ai_cache WHERE key=?")
+        .bind(`insights:${sid}`),
     );
     await this.core.db.batch(statements);
   }
@@ -433,7 +562,10 @@ export class PilotService {
     if (action === "pilot-state")
       return who?.participant_id
         ? this.studentState(who)
-        : this.workspace(who, d.sessionId);
+        : this.workspace(who, d.sessionId, {
+            limit: d.learnerLimit,
+            offset: d.learnerOffset,
+          });
     if (action === "pilot-material-upload") {
       await this.teacher(who);
       if (
@@ -697,6 +829,7 @@ export class PilotService {
           this.core.db.prepare(`DELETE FROM ${t} WHERE run_id=?`).bind(r.id),
         ),
         this.core.db.prepare("DELETE FROM pilot_runs WHERE id=?").bind(r.id),
+        this.core.db.prepare("DELETE FROM ai_cache WHERE key=?").bind(`plan:${r.id}`),
       ]);
       await this.audit(who!.user_id, r.id, "learning_record_deleted");
       return { deleted: true };
@@ -753,11 +886,268 @@ export class PilotService {
       );
       return { saved: true };
     }
+    if (action === "pilot-ai-insights") {
+      await this.teacher(who);
+      const s = await this.core.session(text(d.sessionId), who);
+      if (s.workflow !== "adaptive") fail("Select a pilot assignment.");
+      const e = await this.evidence(who, s.id);
+      const learners = e.learners as R[];
+      const input: InsightInput = {
+        objective: e.assignment?.objective ?? "",
+        mode: s.mode,
+        synthetic: !!s.synthetic,
+        policyVersion: POLICY_VERSION,
+        learnerCount: learners.length,
+        learnersWithAttempts: learners.filter((l) => l.attempts.length > 0)
+          .length,
+        completeCount: learners.filter((l) => l.decision.kind === "complete")
+          .length,
+        teacherReviewCount: learners.filter(
+          (l) => l.decision.kind === "teacher_review",
+        ).length,
+        hypotheses: misconceptions.map((m) => {
+          let supported = 0,
+            unresolved = 0,
+            rejected = 0,
+            noEvidence = 0;
+          for (const l of learners) {
+            const hypothesis = (l.decision.hypotheses as R[]).find(
+              (h) => h.id === m.id,
+            );
+            const latestReview = [...(l.reviews as R[])]
+              .reverse()
+              .find((r) => r.misconception === m.id);
+            if (latestReview?.action === "reject") rejected++;
+            else if (hypothesis?.status === "supported") supported++;
+            else if (
+              !hypothesis ||
+              hypothesis.status === "no_identified_misconception"
+            )
+              noEvidence++;
+            else unresolved++;
+          }
+          return {
+            id: m.id,
+            label: m.description,
+            supported,
+            unresolved,
+            rejected,
+            noEvidence,
+          };
+        }),
+        mastery: concepts.map((c) => {
+          let criterionMet = 0,
+            needsReview = 0,
+            notChecked = 0;
+          for (const l of learners) {
+            const mastery = (l.decision.mastery as R[]).find(
+              (m) => m.concept === c.id,
+            );
+            if (mastery?.status === "criterion_met") criterionMet++;
+            else if (mastery?.status === "needs_review") needsReview++;
+            else notChecked++;
+          }
+          return {
+            concept: c.id,
+            label: c.label,
+            criterionMet,
+            needsReview,
+            notChecked,
+          };
+        }),
+        hints: {
+          staticHints: learners.reduce(
+            (n, l) =>
+              n +
+              (l.events as R[]).filter((ev) => ev.kind === "hint").length,
+            0,
+          ),
+          coachingHints: learners.reduce(
+            (n, l) =>
+              n +
+              (l.events as R[]).filter((ev) => ev.kind === "ai_hint").length,
+            0,
+          ),
+          attemptsWithHints: learners.reduce(
+            (n, l) =>
+              n + (l.attempts as R[]).filter((a) => a.hintCount > 0).length,
+            0,
+          ),
+        },
+      };
+      const fingerprint = `${aiFingerprint(this.core.config)}|${await hash(JSON.stringify(input))}`;
+      return this.aiCached(
+        `insights:${s.id}`,
+        fingerprint,
+        600_000,
+        async () => {
+          const r = await generateInsights(this.core.config, input);
+          return {
+            payload: { insights: r.insights },
+            source: r.source,
+            model: r.model,
+          };
+        },
+        () => this.core.limit(`ai-insights:${who!.user_id}`, 20),
+      );
+    }
+    if (action === "pilot-ai-suggest") {
+      await this.teacher(who);
+      const objective = text(d.objective, 500);
+      const current = normalizeParameters(d.current) ?? authoringDefaults.map((p) => ({ ...p }));
+      const key = `suggest:${who!.user_id}:${await hash(objective + "|" + JSON.stringify(current))}`;
+      const fingerprint = `${aiFingerprint(this.core.config)}|${await hash(JSON.stringify(current))}`;
+      return this.aiCached(
+        key,
+        fingerprint,
+        600_000,
+        async () => {
+          const r = await generateSuggestions(this.core.config, {
+            objective,
+            current,
+          });
+          return {
+            payload: { questions: r.questions, rationale: r.rationale },
+            source: r.source,
+            model: r.model,
+          };
+        },
+        () => this.core.limit(`ai-suggest:${who!.user_id}`, 20),
+      );
+    }
     const { p, s } = await this.core.student(who);
     if (s.workflow !== "adaptive") fail("Open a pilot assignment first.");
     const run = await this.ensureRun(p),
       h = await this.current(run);
     const itemById = (id: string) => getItem(id, h.bank);
+    if (action === "pilot-ai-plan") {
+      if (h.decision.kind === "item" || h.decision.itemId)
+        fail("Finish your current question before requesting a study plan.");
+      if (!h.attempts.length)
+        fail("Answer at least one question before requesting a study plan.");
+      const assignment = await this.core.one(
+        "SELECT objective FROM pilot_assignments WHERE session_id=?",
+        run.session_id,
+      );
+      const input: PlanInput = {
+        objective: assignment?.objective ?? "",
+        completion:
+          h.decision.kind === "complete"
+            ? "complete"
+            : h.decision.kind === "teacher_review"
+              ? "teacher_review"
+              : "other",
+        attemptsCount: h.attempts.length,
+        mastery: h.decision.mastery.map((m) => ({
+          concept: m.concept,
+          label:
+            concepts.find((c) => c.id === m.concept)?.label ??
+            m.concept.replaceAll("_", " "),
+          status: m.status,
+          correct: m.correct,
+          required: m.required,
+        })),
+        hypotheses: h.decision.hypotheses.map((x) => ({
+          id: x.id,
+          label:
+            misconceptions.find((m) => m.id === x.id)?.description ??
+            String(x.id),
+          status: x.status,
+          reviewed:
+            [...h.reviews]
+              .reverse()
+              .find((r) => r.misconception === x.id)?.action ?? null,
+        })),
+      };
+      const fingerprint = `${aiFingerprint(this.core.config)}|${await hash(JSON.stringify(input))}`;
+      return this.aiCached(
+        `plan:${run.id}`,
+        fingerprint,
+        600_000,
+        async () => {
+          const r = await generatePlan(this.core.config, input);
+          return {
+            payload: { plan: r.plan },
+            source: r.source,
+            model: r.model,
+          };
+        },
+        () => this.core.limit(`ai-plan:${run.id}`, 6),
+      );
+    }
+    if (action === "pilot-ai-hint") {
+      if (d.decisionId !== h.saved.id)
+        fail("This question has changed. Refresh your assignment.");
+      const item = h.decision.itemId ? itemById(h.decision.itemId) : null;
+      if (!item || item.phase !== "practice")
+        fail(
+          "Coaching hints are only available during practice, not independent checks.",
+        );
+      const itemEvents = h.events.filter((e) => e.item_id === item.id);
+      const staticShown = itemEvents
+        .filter((e) => e.kind === "hint")
+        .map((e) => e.data.text as string);
+      const aiShown = itemEvents.filter((e) => e.kind === "ai_hint");
+      if (aiShown.length >= AI_HINT_LIMIT)
+        fail(
+          "Coaching hint limit reached. Try an answer or ask your teacher.",
+        );
+      await this.core.limit(`ai-hint:${run.id}`, 12);
+      const shownHints = [
+        ...staticShown,
+        ...aiShown.map((e) => e.data.text as string),
+      ];
+      const ctx: HintContext = {
+        itemId: item.id,
+        prompt: item.prompt,
+        concept: item.concept,
+        conceptLabel:
+          concepts.find((c) => c.id === item.concept)?.label ??
+          item.concept.replaceAll("_", " "),
+        kind: item.kind,
+        answer: item.answer,
+        patternAnswer: item.patternAnswer,
+        options: item.options,
+        staticHints: item.hints,
+        shownHints,
+        level: shownHints.length + 1,
+      };
+      const result = await generateHint(this.core.config, ctx);
+      const eventId = `${h.saved.id}-ai-hint-${aiShown.length}`;
+      const data = {
+        level: ctx.level,
+        text: result.hint,
+        source: result.source,
+        ...(result.model ? { model: result.model } : {}),
+      };
+      const written = await this.core.run(
+        "INSERT OR IGNORE INTO pilot_events(id,run_id,item_id,kind,data,created) VALUES(?,?,?,?,?,?)",
+        eventId,
+        run.id,
+        item.id,
+        "ai_hint",
+        JSON.stringify(data),
+        now(),
+      );
+      const changes = Number(
+        (written as R)?.meta?.changes ?? (written as R)?.changes ?? 0,
+      );
+      if (!changes) {
+        const saved = await this.core.one(
+          "SELECT * FROM pilot_events WHERE id=?",
+          eventId,
+        );
+        if (saved) {
+          const stored = JSON.parse(saved.data) as R;
+          return {
+            hint: stored.text,
+            source: stored.source,
+            level: stored.level,
+          };
+        }
+      }
+      return { hint: result.hint, source: result.source, level: ctx.level };
+    }
     if (action === "pilot-hint") {
       if (d.decisionId !== h.saved.id)
         fail("This question has changed. Refresh your assignment.");
@@ -796,7 +1186,9 @@ export class PilotService {
         fail("Confidence must be a whole percentage.");
       const result = verify(item, answer),
         hintCount = h.events.filter(
-          (e) => e.kind === "hint" && e.item_id === item.id,
+          (e) =>
+            (e.kind === "hint" || e.kind === "ai_hint") &&
+            e.item_id === item.id,
         ).length;
       await this.core.run(
         "INSERT INTO pilot_attempts(id,run_id,decision_id,item_id,answer,confidence,verification,reasoning,elapsed_ms,hint_count,created) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
@@ -819,7 +1211,10 @@ export class PilotService {
       if (!attempt) fail("This is not your submitted response.", 403);
       if (
         h.events.filter(
-          (e) => e.item_id === attempt.itemId && e.kind !== "hint",
+          (e) =>
+            e.item_id === attempt.itemId &&
+            e.kind !== "hint" &&
+            e.kind !== "ai_hint",
         ).length >= 6
       )
         fail(
