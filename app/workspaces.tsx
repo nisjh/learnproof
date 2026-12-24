@@ -637,6 +637,10 @@ export function StudentWorkspace({
     ["baseline", "immediate", "delayed"].includes(next) &&
     s.workflow !== "self-paced" &&
     (s.stage !== next || s.windowEnds < clock);
+  const unsubmitted = !waiting && !waitingReview && !windowClosed &&
+    ["baseline", "immediate", "delayed"].includes(next)
+    ? as.find((a: R) => a.stage === next && a.submitted === false)
+    : undefined;
   const latest = reports.filter((r: R) => !r.withheld).at(-1);
   const rows = latest?.rows ?? [];
   const concepts = Array.from(
@@ -668,7 +672,25 @@ export function StudentWorkspace({
       {view === "student" && (
         <>
           {s && (
-            <section className="card next-task">
+            <>
+              {unsubmitted && (
+                <section className="card alert warning">
+                  <div className="eyebrow">RESUME YOUR CHECK</div>
+                  <h2>You have an unfinished assessment</h2>
+                  <p>
+                    You started a check but haven&rsquo;t submitted it yet. Your
+                    saved draft answers will be restored when available.
+                  </p>
+                  <button
+                    className="button"
+                    disabled={busy}
+                    onClick={() => run(() => start(unsubmitted.stage))}
+                  >
+                    Resume Check
+                  </button>
+                </section>
+              )}
+              <section className="card next-task">
               <span className="eyebrow">YOUR NEXT STEP</span>
               <h2>
                 {next === "complete"
@@ -739,7 +761,8 @@ export function StudentWorkspace({
                   : ""}
               </p>
             </section>
-          )}
+              </>)
+            }
           {data.assignments && (
             <section className="card">
               <h2>Assigned checks</h2>
