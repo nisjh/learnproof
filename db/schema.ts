@@ -54,6 +54,7 @@ export const sessions = sqliteTable("sessions", {
   interpretMinutes: real("interpret_minutes"),
   teacherRating: integer("teacher_rating"),
   teacherFeedback: text("teacher_feedback"),
+  shuffle: integer("shuffle").notNull().default(0),
 });
 export const grants = sqliteTable(
   "grants",
@@ -189,3 +190,21 @@ export const pilotWalkthroughs=sqliteTable('pilot_walkthroughs',{
 export const pilotAudit=sqliteTable('pilot_audit',{
  id:text('id').primaryKey(),owner:text('owner').notNull(),entityId:text('entity_id').notNull(),action:text('action').notNull(),created:integer('created').notNull(),
 });
+
+// Password recovery / email verification tokens
+export const emailTokens=sqliteTable('email_tokens',{
+ id:text('id').primaryKey(),userId:text('user_id').notNull(),token:text('token').notNull().unique(),type:text('type').notNull(),expires:integer('expires').notNull(),used:integer('used').notNull().default(0),created:integer('created').notNull(),
+});
+
+// Question bank sharing between teachers
+export const questionBanks=sqliteTable('question_banks',{
+ id:text('id').primaryKey(),owner:text('owner').notNull(),name:text('name').notNull(),description:text('description'),visibility:text('visibility').notNull().default('private'),created:integer('created').notNull(),updated:integer('updated').notNull(),
+});
+export const questionBankEntries=sqliteTable('question_bank_entries',{
+ id:text('id').primaryKey(),bankId:text('bank_id').notNull(),question:text('question').notNull(),created:integer('created').notNull(),
+},t=>[uniqueIndex('question_bank_entry_unique').on(t.bankId,t.question)]);
+
+// Participant accommodations (extra time, etc.)
+export const participantAccommodations=sqliteTable('participant_accommodations',{
+ id:text('id').primaryKey(),participantId:text('participant_id').notNull().unique(),timeMultiplier:real('time_multiplier').notNull().default(1.0),created:integer('created').notNull(),
+},t=>[uniqueIndex('participant_accommodation_unique').on(t.participantId)]);

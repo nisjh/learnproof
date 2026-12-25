@@ -41,9 +41,12 @@ export function CheckWizard({
       "No outside help during checks. Learning resources, including AI, are allowed between checks.",
     due: "",
     reviewed: false,
+    shuffle: false,
   }));
   const [preview, setPreview] = useState(false),
-    [ready, setReady] = useState(!authenticated);
+    [ready, setReady] = useState(!authenticated),
+    [importBank, setImportBank] = useState(false),
+    [banks, setBanks] = useState<R[]>([]);
   const [savedConflict, setSavedConflict] = useState<R | null>(null);
   const rememberDraft = useEffectEvent(() => onDraftChange?.(draft));
   useEffect(() => { rememberDraft(); }, [draft]);
@@ -191,13 +194,98 @@ export function CheckWizard({
             Review parallel forms for the full cycle. Quick and Independent
             checks use only their relevant form.
           </p>
-          <button
-            type="button"
-            className="button secondary"
-            onClick={() => setPreview(!preview)}
-          >
-            {preview ? "Show answers and editing" : "Preview student questions"}
-          </button>
+          <div className="wizard-actions">
+            <button
+              type="button"
+              className="button secondary"
+              onClick={() => setPreview(!preview)}
+            >
+              {preview ? "Show answers and editing" : "Preview student questions"}
+            </button>
+            <button
+              type="button"
+              className="button secondary"
+              onClick={() => setImportBank(true)}
+            >
+              Import from question bank
+            </button>
+          </div>
+          {importBank && (
+            <section className="card">
+              <h3>Import from Question Bank</h3>
+              <p className="fine">
+                Select a shared question bank to import questions into this check.
+              </p>
+              <button
+                className="button secondary"
+                onClick={async () => {
+                  const r = await api("list-question-banks", {}, false);
+                  if (r.ok && r.banks) setBanks(r.banks);
+                }}
+              >
+                Load question banks
+              </button>
+              {banks.length > 0 && (
+                <div className="bank-list">
+                  {banks.map((b: R) => (
+                    <div key={b.id} className="bank-item">
+                      <strong>{b.name}</strong>
+                      <span className="fine">
+                        {b.question_count} questions · {b.visibility}
+                      </span>
+                      <button
+                        className="button secondary small"
+                        onClick={async () => {
+                          const r = await api(
+                            "import-question-bank",
+                            { bankId: b.id },
+                            false,
+                          );
+                          if (r.ok && r.questions) {
+                            const newQuestions = r.questions.map(
+                              (q: string, i: number) => {
+                                try {
+                                  const parsed = JSON.parse(q);
+                                  return {
+                                    ...parsed,
+                                    id: `bank-${b.id}-${i}`,
+                                    stage: stages[0],
+                                  };
+                                } catch {
+                                  return {
+                                    id: `bank-${b.id}-${i}`,
+                                    stage: stages[0],
+                                    prompt: q,
+                                    kind: "number",
+                                    answer: "",
+                                    concept: "",
+                                    objective: "",
+                                    explanation: "",
+                                    patterns: {},
+                                    difficulty: 1,
+                                    teacherAuthored: true,
+                                    formats: "A number or fraction.",
+                                    validation: "Imported from question bank",
+                                  };
+                                }
+                              },
+                            );
+                            setDraft((d: R) => ({
+                              ...d,
+                              questions: [...d.questions, ...newQuestions],
+                            }));
+                            setImportBank(false);
+                          }
+                        }}
+                      >
+                        Import
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
+          )}
           {stages.map((stage) => (
             <section key={stage} className="question-group">
               <h3>{stageName[stage]}</h3>
@@ -425,6 +513,16 @@ export function CheckWizard({
                 onChange={(e) => update({ resources: e.target.value })}
               />
             </Field>
+            <label className="check">
+              <input
+                type="checkbox"
+                checked={draft.shuffle === true}
+                onChange={(e) =>
+                  setDraft((d) => ({ ...d, shuffle: e.target.checked }))
+                }
+              />
+              Shuffle question order for each student (randomized forms)
+            </label>
             <p className="fine">
               Confidence ratings stay enabled for calibration. Targeted practice
               uses concepts missed in verification.

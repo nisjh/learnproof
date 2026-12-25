@@ -1958,6 +1958,45 @@ export default function App() {
                     Generate private access keys
                   </button>
                 </form>
+                <details>
+                  <summary>Bulk import participants from CSV</summary>
+                  <p className="fine">
+                    CSV must have an <code>alias</code> column (3–30 letters,
+                    numbers, underscores or hyphens). Each row creates a
+                    participant with a private access key.
+                  </p>
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      const form = e.currentTarget;
+                      const csv = new FormData(form).get("csv") as string;
+                      safe(async () => {
+                        const r = await api("bulk-import-participants", {
+                          sessionId: sid,
+                          csv,
+                        });
+                        if (r.ok && r.imported) {
+                          setNotice(
+                            `Imported ${r.count} participant(s) from CSV.`,
+                          );
+                          form.reset();
+                        }
+                      });
+                    }}
+                  >
+                    <Field label="CSV file (alias column required)">
+                      <textarea
+                        name="csv"
+                        rows={4}
+                        placeholder="alias\nlearner01\nlearner02\nlearner03"
+                        required
+                      />
+                    </Field>
+                    <button className="button" disabled={busy}>
+                      Import from CSV
+                    </button>
+                  </form>
+                </details>
                 {roster.length > 0 && (
                   <>
                     <table>

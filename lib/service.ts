@@ -198,7 +198,7 @@ export class Service {
     const sid = id(),
       code = token().slice(0, 10).toUpperCase();
     await this.run(
-      "INSERT INTO sessions(id,owner,class_id,name,code,code_expires,mode,synthetic,school_approved,questions,delay_days,short_form,review_minutes,created) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+      "INSERT INTO sessions(id,owner,class_id,name,code,code_expires,mode,synthetic,school_approved,questions,delay_days,short_form,review_minutes,created,shuffle) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
       sid,
       who.user_id,
       cid,
@@ -213,6 +213,7 @@ export class Service {
       d.shortForm === false ? 0 : 1,
       int(d.reviewMinutes ?? 5, 1, 30),
       now(),
+      d.shuffle === true ? 1 : 0,
     );
     return sid;
   }
@@ -252,9 +253,13 @@ export class Service {
     return out;
   }
   questions(s: Row, stage: string): Question[] {
-    return (JSON.parse(s.questions) as Question[])
+    let qs = (JSON.parse(s.questions) as Question[])
       .filter((q) => q.stage === stage)
       .slice(0, s.short_form && stage !== "practice" ? 5 : 10);
+    if (s.shuffle) {
+      qs = qs.sort(() => Math.random() - 0.5);
+    }
+    return qs;
   }
   attemptQuestions(s: Row, attempt: Row): Question[] {
     const ids = JSON.parse(attempt.question_ids) as string[];
@@ -361,6 +366,40 @@ export class Service {
       if (!u || u.password !== actual)
         fail("Username or password is incorrect.", 401);
       return { cookie: await this.cookie(u.id, null) };
+    }
+    if (action === "request-password-reset") {
+      const username = txt(d.username, 254).toLowerCase();
+      const u = await this.one("SELECT id FROM users WHERE username=? AND synthetic=0", username);
+      if (!u) fail("No account found with that email address.", 404);
+      const resetToken = token();
+      await this.run(
+        "INSERT INTO email_tokens(id,user_id,token,type,expires,used,created) VALUES(?,?,?,?,?,0,?)",
+        id(), u.id, resetToken, "password-reset", now() + 60 * 60 * 1000, now(),
+      );
+      // Dev mode: return the reset link so it can be copied without an email provider.
+      return {
+        ok: true,
+        resetLink: `/reset-password?token=${encodeURIComponent(resetToken)}`,
+        message: "Reset link generated. Copy it to reset your password (dev mode — no email provider configured).",
+      };
+    }
+    if (action === "reset-password") {
+      const tokenVal = txt(d.token, 100);
+      const pass = txt(d.password, 200);
+      if (pass.length < 12) fail("Use a password of at least 12 characters.", 400);
+      const et = await this.one(
+        "SELECT * FROM email_tokens WHERE token=? AND type='password-reset' AND used=0 AND expires>?",
+        tokenVal, now(),
+      );
+      if (!et) fail("Invalid or expired reset token.", 400);
+      const u = await this.one("SELECT id FROM users WHERE id=?", et.user_id);
+      if (!u) fail("User not found.", 404);
+      await this.db.batch([
+        this.db.prepare("UPDATE users SET password=? WHERE id=?").bind(await password(pass), u.id),
+        this.db.prepare("UPDATE email_tokens SET used=1 WHERE id=?").bind(et.id),
+        this.db.prepare("DELETE FROM auth WHERE user_id=? AND token!=?").bind(u.id, ""),
+      ]);
+      return { ok: true, message: "Password reset successfully. All other sessions have been signed out." };
     }
     if (action === "demo") {
       return this.demo();
@@ -644,6 +683,77 @@ export class Service {
     if (action === "create") {
       await this.staff(who);
       return { id: await this.createSession(who!, d) };
+    }
+    if (action === "save-question-bank") {
+      await this.staff(who);
+      if (who!.role !== "teacher") fail("Only teachers can save question banks.", 403);
+      const bankId = d.bankId || id();
+      const name = txt(d.name, 100);
+      const description = d.description ? txt(d.description, 500) : null;
+      const visibility = d.visibility === "public" ? "public" : "private";
+      const existing = await this.one("SELECT id FROM question_banks WHERE id=?", bankId);
+      if (existing) {
+        await this.run(
+          "UPDATE question_banks SET name=?,description=?,visibility=?,updated=? WHERE id=?",
+          name, description, visibility, now(), bankId,
+        );
+      } else {
+        await this.run(
+          "INSERT INTO question_banks(id,owner,name,description,visibility,created,updated) VALUES(?,?,?,?,?,?,?)",
+          bankId, who!.user_id, name, description, visibility, now(), now(),
+        );
+      }
+      await this.run("DELETE FROM question_bank_entries WHERE bank_id=?", bankId);
+      const questions = Array.isArray(d.questions) ? d.questions : [];
+      for (const q of questions) {
+        await this.run(
+          "INSERT INTO question_bank_entries(id,bank_id,question,created) VALUES(?,?,?,?)",
+          id(), bankId, typeof q === "string" ? q : JSON.stringify(q), now(),
+        );
+      }
+      return { ok: true, bankId };
+    }
+    if (action === "list-question-banks") {
+      await this.staff(who);
+      if (who!.role !== "teacher") fail("Only teachers can list question banks.", 403);
+      const banks = await this.all(
+        "SELECT b.*,(SELECT COUNT(*) FROM question_bank_entries be WHERE be.bank_id=b.id) AS question_count FROM question_banks b WHERE b.owner=? OR b.visibility='public' ORDER BY b.updated DESC",
+        who!.user_id,
+      );
+      return { ok: true, banks };
+    }
+    if (action === "import-question-bank") {
+      await this.staff(who);
+      if (who!.role !== "teacher") fail("Only teachers can import question banks.", 403);
+      const bankId = txt(d.bankId, 80);
+      const bank = await this.one("SELECT * FROM question_banks WHERE id=? AND (owner=? OR visibility='public')", bankId, who!.user_id);
+      if (!bank) fail("Question bank not found.", 404);
+      const entries = await this.all("SELECT question FROM question_bank_entries WHERE bank_id=?", bankId);
+      return { ok: true, bank, questions: entries.map((e: Row) => e.question) };
+    }
+    if (action === "bulk-import-participants") {
+      const s = await this.session(txt(d.sessionId), who, true);
+      const csv = txt(d.csv, 64000);
+      const lines = csv.split("\n").map((l) => l.trim()).filter(Boolean);
+      if (lines.length < 2) fail("CSV must have a header row and at least one participant.", 400);
+      const header = lines[0].split(",").map((h) => h.trim());
+      const aliasIdx = header.indexOf("alias");
+      if (aliasIdx < 0) fail("CSV must have an 'alias' column.", 400);
+      const imported: Row[] = [];
+      for (let i = 1; i < lines.length; i++) {
+        const cols = lines[i].split(",").map((c) => c.trim());
+        const alias = cols[aliasIdx];
+        if (!alias || !/^[A-Z0-9_-]{3,30}$/.test(alias.toUpperCase())) continue;
+        const pid = id();
+        const pin = token().slice(0, 12).toUpperCase();
+        const code = `P${String(i).padStart(3, "0")}`;
+        await this.run(
+          "INSERT INTO participants(id,session_id,code,pin_hash,study_group,created) VALUES(?,?,?,?,?,?)",
+          pid, s.id, code, await hash(pin), "B", now(),
+        );
+        imported.push({ id: pid, code, pin, alias });
+      }
+      return { ok: true, imported, count: imported.length };
     }
     if (
       [
@@ -948,13 +1058,24 @@ export class Service {
           s.mode,
           JSON.stringify(qs.map((q) => q.id)),
         );
+      // Apply accommodation time multiplier for self-paced assessments
+      let timeLimitMs = s.time_limit * 60000;
+      if (s.workflow === "self-paced") {
+        const acc = await this.one(
+          "SELECT time_multiplier FROM participant_accommodations WHERE participant_id=?",
+          p.id,
+        );
+        if (acc?.time_multiplier) {
+          timeLimitMs = Math.floor(timeLimitMs * Number(acc.time_multiplier));
+        }
+      }
       return {
         questions: qs.map(publicQuestion),
         stage,
         draft: old?.draft ? JSON.parse(old.draft) : {},
         windowEnds:
           s.workflow === "self-paced"
-            ? (old?.started ?? now()) + s.time_limit * 60000
+            ? (old?.started ?? now()) + timeLimitMs
             : s.window_ends,
       };
     }
@@ -966,14 +1087,24 @@ export class Service {
       );
       if (!a || a.submitted)
         fail("Assessment not started or already submitted.");
-      if (
-        s.workflow === "self-paced"
-          ? now() > a.started + s.time_limit * 60000
-          : s.stage !== d.stage || now() > s.window_ends
-      )
+      if (s.workflow === "self-paced") {
+        let timeLimitMs = s.time_limit * 60000;
+        const acc = await this.one(
+          "SELECT time_multiplier FROM participant_accommodations WHERE participant_id=?",
+          p.id,
+        );
+        if (acc?.time_multiplier) {
+          timeLimitMs = Math.floor(timeLimitMs * Number(acc.time_multiplier));
+        }
+        if (now() > a.started + timeLimitMs)
+          fail(
+            "This assessment window is closed. Your answers were not submitted.",
+          );
+      } else if (s.stage !== d.stage || now() > s.window_ends) {
         fail(
           "This assessment window is closed. Your answers were not submitted.",
         );
+      }
       const qs = this.attemptQuestions(s, a);
       if (!Array.isArray(d.answers) || d.answers.length !== qs.length)
         fail("Answer every question and rate your confidence.");
