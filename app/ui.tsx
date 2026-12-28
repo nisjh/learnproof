@@ -58,11 +58,22 @@ export function Field({
     </label>
   );
 }
-export function Empty({ text }: { text: string }) {
+export function Empty({
+  text,
+  action,
+}: {
+  text: string;
+  action?: { label: string; onClick: () => void };
+}) {
   return (
     <div className="empty">
       <BookOpen size={28} />
       <p>{text}</p>
+      {action && (
+        <button className="button" onClick={action.onClick}>
+          {action.label}
+        </button>
+      )}
     </div>
   );
 }

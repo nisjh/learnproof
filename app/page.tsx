@@ -1,5 +1,12 @@
 "use client";
-import { useEffect, useEffectEvent, useRef, useState, type FormEvent } from "react";
+import {
+  useCallback,
+  useEffect,
+  useEffectEvent,
+  useRef,
+  useState,
+  type FormEvent,
+} from "react";
 import {
   ArrowRight,
   ArrowUpRight,
@@ -242,7 +249,7 @@ export default function App() {
     setQuestionStart(Date.now());
     setAssessment(r);
   }
-  function capture() {
+  const capture = useCallback(() => {
     const q = assessment!.questions[current];
     setAnswers((a) => ({
       ...a,
@@ -252,24 +259,77 @@ export default function App() {
       },
     }));
     setQuestionStart(Date.now());
-  }
-  async function submit() {
-    const q = assessment!.questions[current];
-    const all = assessment!.questions.map((item: R) => ({
-      id: item.id,
-      ...answers[item.id],
-      timeMs:
-        (answers[item.id]?.timeMs ?? 0) +
-        (item.id === q.id ? Date.now() - questionStart : 0),
-    }));
-    await api("submit", { stage: assessment!.stage, answers: all });
-    setAssessment(null);
-    setNotice(
-      data?.session?.workflow === "self-paced"
-        ? "Submitted and saved. Your next step is ready."
-        : "Submitted. Feedback will be released when your teacher closes the window.",
-    );
-  }
+  }, [assessment, current, questionStart]);
+
+  const submitting = useRef(false);
+  const submit = useCallback(async () => {
+    if (!assessment || submitting.current) return;
+    submitting.current = true;
+    try {
+      const q = assessment.questions[current];
+      const all = assessment!.questions.map((item: R) => ({
+        id: item.id,
+        ...answers[item.id],
+        timeMs:
+          (answers[item.id]?.timeMs ?? 0) +
+          (item.id === q.id ? Date.now() - questionStart : 0),
+      }));
+      await api("submit", { stage: assessment!.stage, answers: all });
+      setAssessment(null);
+      setNotice(
+        data?.session?.workflow === "self-paced"
+          ? "Submitted and saved. Your next step is ready."
+          : "Submitted. Feedback will be released when your teacher closes the window.",
+      );
+    } finally {
+      submitting.current = false;
+    }
+  }, [assessment, current, answers, questionStart, data, api]);
+
+  // Keyboard shortcuts for the assessment runner.
+  useEffect(() => {
+    if (!assessment) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      // Respect native keyboard activation and navigation inside controls.
+      if (modal || busy || submitting.current || e.defaultPrevented || e.repeat ||
+          e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || e.isComposing) return;
+      if (e.target instanceof Element && e.target.closest(
+        "input, select, textarea, button, a[href], summary, [contenteditable]:not([contenteditable='false']), [role='button'], [role='textbox'], [role='radio'], [role='checkbox'], [role='switch'], [role='slider'], [role='combobox'], [role='menuitem'], [role='tab']"
+      )) return;
+
+      if (e.key === "ArrowLeft") {
+        e.preventDefault();
+        if (current > 0) {
+          capture();
+          setCurrent(current - 1);
+        }
+      } else if (e.key === "ArrowRight") {
+        e.preventDefault();
+        if (current < assessment.questions.length - 1) {
+          const answered =
+            answers[assessment.questions[current].id]?.answer &&
+            answers[assessment.questions[current].id]?.confidence != null;
+          if (answered) {
+            capture();
+            setCurrent(current + 1);
+          }
+        }
+      } else if (e.key === "Enter") {
+        e.preventDefault();
+        if (current === assessment.questions.length - 1) {
+          const allAnswered = assessment.questions.every(
+            (q: R) =>
+              answers[q.id]?.answer && answers[q.id]?.confidence != null,
+          );
+          if (allAnswered) {
+            safe(submit);
+          }
+        }
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [assessment, current, answers, modal, busy, capture, submit]);
   const alerts = (
     <>
       {error && (
