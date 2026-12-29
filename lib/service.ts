@@ -202,7 +202,7 @@ export class Service {
     const sid = id(),
       code = token().slice(0, 10).toUpperCase();
     await this.run(
-      "INSERT INTO sessions(id,owner,class_id,name,code,code_expires,mode,synthetic,school_approved,questions,delay_days,short_form,review_minutes,created) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+      "INSERT INTO sessions(id,owner,class_id,name,code,code_expires,mode,synthetic,school_approved,questions,delay_days,short_form,review_minutes,created,shuffle) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
       sid,
       who.user_id,
       cid,
@@ -217,6 +217,7 @@ export class Service {
       d.shortForm === false ? 0 : 1,
       int(d.reviewMinutes ?? 5, 1, 30),
       now(),
+      d.shuffle === true ? 1 : 0,
     );
     return sid;
   }
@@ -280,9 +281,16 @@ export class Service {
     return out;
   }
   questions(s: Row, stage: string): Question[] {
-    return (JSON.parse(s.questions) as Question[])
+    const qs = (JSON.parse(s.questions) as Question[])
       .filter((q) => q.stage === stage)
       .slice(0, s.short_form && stage !== "practice" ? 5 : 10);
+    if (s.shuffle) {
+      for (let i = qs.length - 1; i > 0; i--) {
+        const j = crypto.getRandomValues(new Uint32Array(1))[0] % (i + 1);
+        [qs[i], qs[j]] = [qs[j], qs[i]];
+      }
+    }
+    return qs;
   }
   attemptQuestions(s: Row, attempt: Row): Question[] {
     const ids = JSON.parse(attempt.question_ids) as string[];
@@ -394,6 +402,10 @@ export class Service {
         fail("Username or password is incorrect.", 401);
       return { cookie: await this.cookie(u.id, null) };
     }
+    // No verified email delivery provider is configured. Never return password-reset
+    // tokens to an unauthenticated caller, even in preview builds.
+    if (action === "request-password-reset" || action === "reset-password")
+      fail("Password recovery is not yet available. Contact your account administrator.", 503);
     if (action === "demo") {
       return this.demo();
     }
@@ -691,6 +703,90 @@ export class Service {
       await this.staff(who);
       return { id: await this.createSession(who!, d) };
     }
+    if (action === "save-question-bank") {
+      await this.staff(who);
+      if (who!.role !== "teacher") fail("Only teachers can save question banks.", 403);
+      const bankId = d.bankId ? txt(d.bankId, 80) : id();
+      const name = txt(d.name, 100);
+      const description = d.description ? txt(d.description, 500) : null;
+      const visibility = d.visibility === "public" ? "public" : "private";
+      const existing = await this.one("SELECT id,owner FROM question_banks WHERE id=?", bankId);
+      if (existing && existing.owner !== who!.user_id) fail("Question bank not found.", 404);
+      if (who!.synthetic && visibility === "public") fail("Synthetic accounts cannot publish shared banks.", 403);
+      if (!Array.isArray(d.questions) || !d.questions.length || d.questions.length > 30)
+        fail("Choose 1–30 questions for the bank.");
+      const questions = d.questions.map((q: unknown) => {
+        const value = typeof q === "string" ? q : JSON.stringify(q);
+        return txt(value, 10000);
+      });
+      if (new Set(questions).size !== questions.length) fail("Remove duplicate questions before saving.");
+      if (existing) {
+        await this.run(
+          "UPDATE question_banks SET name=?,description=?,visibility=?,updated=? WHERE id=?",
+          name, description, visibility, now(), bankId,
+        );
+      } else {
+        await this.run(
+          "INSERT INTO question_banks(id,owner,name,description,visibility,created,updated) VALUES(?,?,?,?,?,?,?)",
+          bankId, who!.user_id, name, description, visibility, now(), now(),
+        );
+      }
+      await this.db.batch([
+        this.db.prepare("DELETE FROM question_bank_entries WHERE bank_id=?").bind(bankId),
+        ...questions.map((q: string) => this.db.prepare("INSERT INTO question_bank_entries(id,bank_id,question,created) VALUES(?,?,?,?)").bind(id(), bankId, q, now())),
+      ]);
+      return { ok: true, bankId };
+    }
+    if (action === "list-question-banks") {
+      await this.staff(who);
+      if (who!.role !== "teacher") fail("Only teachers can list question banks.", 403);
+      const banks = await this.all(
+        "SELECT b.*,(SELECT COUNT(*) FROM question_bank_entries be WHERE be.bank_id=b.id) AS question_count FROM question_banks b WHERE b.owner=? OR (b.visibility='public' AND ?=0) ORDER BY b.updated DESC",
+        who!.user_id, who!.synthetic ? 1 : 0,
+      );
+      return { ok: true, banks };
+    }
+    if (action === "import-question-bank") {
+      await this.staff(who);
+      if (who!.role !== "teacher") fail("Only teachers can import question banks.", 403);
+      const bankId = txt(d.bankId, 80);
+      const bank = await this.one("SELECT * FROM question_banks WHERE id=? AND (owner=? OR (visibility='public' AND ?=0))", bankId, who!.user_id, who!.synthetic ? 1 : 0);
+      if (!bank) fail("Question bank not found.", 404);
+      const entries = await this.all("SELECT question FROM question_bank_entries WHERE bank_id=?", bankId);
+      return { ok: true, bank, questions: entries.map((e: Row) => e.question) };
+    }
+    if (action === "bulk-import-participants") {
+      await this.staff(who);
+      if (who!.role !== "teacher") fail("Only teachers can import participants.", 403);
+      const s = await this.session(txt(d.sessionId), who, true);
+      const csv = txt(d.csv, 64000);
+      const lines = csv.split("\n").map((l) => l.trim()).filter(Boolean);
+      if (lines.length < 2) fail("CSV must have a header row and at least one participant.", 400);
+      const header = lines[0].split(",").map((h) => h.trim());
+      const aliasIdx = header.indexOf("alias");
+      if (aliasIdx < 0) fail("CSV must have an 'alias' column.", 400);
+      const aliases = lines.slice(1).map((line) => line.split(",")[aliasIdx]?.trim());
+      if (aliases.length > 50 || aliases.some((alias) => !alias || !/^[A-Za-z0-9_-]{3,30}$/.test(alias)))
+        fail("Use 1–50 rows with valid anonymous aliases (3–30 letters, digits, underscores or hyphens).");
+      if (new Set(aliases.map((alias) => alias!.toLowerCase())).size !== aliases.length)
+        fail("Remove duplicate aliases before importing.");
+      const roster = await this.roster(s, aliases.length, "all-b");
+      // Aliases only map this private one-time download, never persist identifying data.
+      const imported = roster.map((entry, i) => ({ ...entry, alias: aliases[i] }));
+      return { ok: true, imported, count: imported.length };
+    }
+    if (action === "set-participant-accommodation") {
+      await this.staff(who);
+      if (who!.role !== "teacher") fail("Only teachers can manage accommodations.", 403);
+      const s = await this.session(txt(d.sessionId), who, true);
+      if (s.workflow !== "self-paced") fail("Extra time is available for self-paced checks only.");
+      const pid = txt(d.participantId, 80);
+      if (!(await this.one("SELECT id FROM participants WHERE id=? AND session_id=?", pid, s.id))) fail("Participant not found.", 404);
+      const multiplier = Number(d.timeMultiplier);
+      if (typeof d.timeMultiplier !== "number" || !Number.isFinite(multiplier) || multiplier < 1 || multiplier > 3) fail("Choose a time multiplier between 1 and 3.");
+      await this.run("INSERT INTO participant_accommodations(id,participant_id,time_multiplier,created) VALUES(?,?,?,?) ON CONFLICT(participant_id) DO UPDATE SET time_multiplier=excluded.time_multiplier", id(), pid, multiplier, now());
+      return { ok: true };
+    }
     if (
       [
         "approve",
@@ -890,7 +986,7 @@ export class Service {
               "DELETE FROM responses WHERE attempt_id IN (SELECT a.id FROM attempts a JOIN participants p ON p.id=a.participant_id WHERE p.session_id=?)",
             )
             .bind(s.id),
-          ...["auth", "practice", "feedback", "attempts"].map((t) =>
+          ...["auth", "practice", "feedback", "attempts", "participant_accommodations"].map((t) =>
             this.db
               .prepare(
                 `DELETE FROM ${t} WHERE participant_id IN (SELECT id FROM participants WHERE session_id=?)`,
@@ -984,23 +1080,35 @@ export class Service {
           fail("Your retention check is not due yet.");
       }
       const qs = old ? this.attemptQuestions(s, old) : stage === "delayed" ? await this.retentionQuestions(p, s) : this.questions(s, stage);
+      const started = old?.started ?? now();
       if (!old)
         await this.run(
           "INSERT INTO attempts(id,participant_id,stage,started,mode,question_ids) VALUES(?,?,?,?,?,?)",
           id(),
           p.id,
           stage,
-          now(),
+          started,
           s.mode,
           JSON.stringify(qs.map((q) => q.id)),
         );
+      // Apply accommodation time multiplier for self-paced assessments
+      let timeLimitMs = s.time_limit * 60000;
+      if (s.workflow === "self-paced") {
+        const acc = await this.one(
+          "SELECT time_multiplier FROM participant_accommodations WHERE participant_id=?",
+          p.id,
+        );
+        if (acc?.time_multiplier) {
+          timeLimitMs = Math.floor(timeLimitMs * Number(acc.time_multiplier));
+        }
+      }
       return {
         questions: qs.map(publicQuestion),
         stage,
         draft: old?.draft ? JSON.parse(old.draft) : {},
         windowEnds:
           s.workflow === "self-paced"
-            ? (old?.started ?? now()) + s.time_limit * 60000
+            ? started + timeLimitMs
             : s.window_ends,
       };
     }
@@ -1012,14 +1120,24 @@ export class Service {
       );
       if (!a || a.submitted)
         fail("Assessment not started or already submitted.");
-      if (
-        s.workflow === "self-paced"
-          ? now() > a.started + s.time_limit * 60000
-          : s.stage !== d.stage || now() > s.window_ends
-      )
+      if (s.workflow === "self-paced") {
+        let timeLimitMs = s.time_limit * 60000;
+        const acc = await this.one(
+          "SELECT time_multiplier FROM participant_accommodations WHERE participant_id=?",
+          p.id,
+        );
+        if (acc?.time_multiplier) {
+          timeLimitMs = Math.floor(timeLimitMs * Number(acc.time_multiplier));
+        }
+        if (now() > a.started + timeLimitMs)
+          fail(
+            "This assessment window is closed. Your answers were not submitted.",
+          );
+      } else if (s.stage !== d.stage || now() > s.window_ends) {
         fail(
           "This assessment window is closed. Your answers were not submitted.",
         );
+      }
       const qs = this.attemptQuestions(s, a);
       if (!Array.isArray(d.answers) || d.answers.length !== qs.length)
         fail("Answer every question and rate your confidence.");
@@ -1323,6 +1441,7 @@ export class Service {
           )
         : null;
     const base = {
+      priority2: true,
       overview,
       user: { role: who.role, name: who.username, synthetic: who.synthetic, guardianOwner: isGuardianOwner(who, this.config.GUARDIAN_OWNER_USER_ID) },
       sessions,
@@ -1338,7 +1457,7 @@ export class Service {
     if (!sid) return base;
     const s = await this.session(sid, who);
     const ps = await this.all(
-      "SELECT p.id,p.code,p.study_group,p.review_completed,p.dropout,f.rating FROM participants p LEFT JOIN feedback f ON f.participant_id=p.id WHERE p.session_id=? ORDER BY p.code",
+      "SELECT p.id,p.code,p.study_group,p.review_completed,p.dropout,f.rating,COALESCE(ac.time_multiplier,1) AS time_multiplier FROM participants p LEFT JOIN feedback f ON f.participant_id=p.id LEFT JOIN participant_accommodations ac ON ac.participant_id=p.id WHERE p.session_id=? ORDER BY p.code",
       sid,
     );
     const as = await this.all(
@@ -1455,7 +1574,9 @@ export class Service {
       },
     };
   }
-  async export(who: Row | null, sid: string) {
+  async export(who: Row | null, sid: string): Promise<string>;
+  async export(who: Row | null, sid: string, format: "json"): Promise<Row[]>;
+  async export(who: Row | null, sid: string, format: "csv" | "json" = "csv") {
     const s = await this.session(sid, who);
     const ps = await this.all(
       "SELECT p.*,f.rating,f.text AS survey_text FROM participants p LEFT JOIN feedback f ON f.participant_id=p.id WHERE p.session_id=?",
@@ -1557,6 +1678,7 @@ export class Service {
           });
       }
     }
+    if (format === "json") return out;
     const keys = out.length
       ? Object.keys(out[0])
       : ["data_type", "participant_code", "stage", "missing_assessment"];

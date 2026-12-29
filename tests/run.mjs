@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import { subjects, questionsFor } from "./fixtures/generic-subjects.mjs";
 const dir = mkdtempSync(join(tmpdir(), "learnproof-tests-"));
 await build({
-  entryPoints: ["lib/service.ts", "lib/content.ts"],
+  entryPoints: ["lib/service.ts", "lib/content.ts", "lib/results-pdf.ts"],
   outdir: dir,
   bundle: true,
   platform: "node",
@@ -1925,6 +1925,59 @@ for (const fixture of subjects) {
     console.log("GENERIC_EVIDENCE", fixture.subject, JSON.stringify(results));
   });
 }
+await test("Priority 2: recovery fails closed without a verified email delivery provider", async () => {
+  for (const username of ["teacher", "nonexistent@example.invalid"])
+    await assert.rejects(act(null, "request-password-reset", {username}), /not yet available/);
+  await assert.rejects(act(null, "reset-password", {token: "made-up", password: "new-password-long"}), /not yet available/);
+  assert.equal((await service.one("SELECT COUNT(*) AS n FROM email_tokens")).n, 0);
+});
+await test("Priority 2: private banks are private, public sharing is explicit and edits require ownership", async () => {
+  const body = {name: "Fictional questions", questions: [bank[0]], visibility: "private"};
+  const {bankId} = await act(teacher, "save-question-bank", body);
+  assert.ok((await act(teacher, "list-question-banks")).banks.some(b => b.id === bankId));
+  assert.ok(!(await act(other, "list-question-banks")).banks.some(b => b.id === bankId));
+  await assert.rejects(act(other, "save-question-bank", {...body, bankId}), /not found/);
+  await assert.rejects(act(other, "import-question-bank", {bankId}), /not found/);
+  await act(teacher, "save-question-bank", {...body, bankId, visibility: "public"});
+  assert.ok((await act(other, "list-question-banks")).banks.some(b => b.id === bankId));
+  assert.deepEqual(JSON.parse((await act(other, "import-question-bank", {bankId})).questions[0]), JSON.parse(JSON.stringify(bank[0])));
+  await assert.rejects(act(researcher, "save-question-bank", body), /Only teachers/);
+});
+await test("Priority 2: repeated CSV imports create unique credentials; invalid input does not partially import", async () => {
+  const {id: testSid} = await act(teacher, "create", {className: "Fictional class", name: "CSV verification", synthetic: true});
+  const first = await act(teacher, "bulk-import-participants", {sessionId: testSid, csv: "alias\nlearner01\nlearner02"});
+  const second = await act(teacher, "bulk-import-participants", {sessionId: testSid, csv: "alias\nlearner03"});
+  assert.deepEqual([...first.imported, ...second.imported].map(p => p.code), ["P001", "P002", "P003"]);
+  assert.equal(first.imported[0].alias, "learner01");
+  assert.ok(first.imported[0].pin);
+  await assert.rejects(act(teacher, "bulk-import-participants", {sessionId: testSid, csv: "alias\nlearner04\ninvalid alias"}), /valid anonymous aliases/);
+  assert.equal((await service.one("SELECT COUNT(*) AS n FROM participants WHERE session_id=?", testSid)).n, 3);
+  await assert.rejects(act(other, "bulk-import-participants", {sessionId: testSid, csv: "alias\nlearner04"}), /access/);
+});
+await test("Priority 2: randomized question order persists across resume and time accommodation is owner-scoped", async () => {
+  const {id: testSid} = await act(teacher, "create", {className: "Fictional class", name: "Shuffle test", synthetic: true, shuffle: true});
+  await service.run("UPDATE sessions SET workflow='self-paced',check_type='quick',approved=1,time_limit=10 WHERE id=?", testSid);
+  const {roster: assigned} = await act(teacher, "roster", {sessionId:testSid,count:1,allocation:"all-b"});
+  const p = assigned[0];
+  await assert.rejects(act(other,"set-participant-accommodation",{sessionId:testSid,participantId:p.id,timeMultiplier:1.5}), /access/);
+  await act(teacher,"set-participant-accommodation",{sessionId:testSid,participantId:p.id,timeMultiplier:1.5});
+  const student = {participant_id:p.id};
+  const first = await act(student,"start",{stage:"baseline"});
+  const second = await act(student,"start",{stage:"baseline"});
+  assert.deepEqual(first.questions,second.questions);
+  assert.ok(Math.abs(first.windowEnds - Date.now() - 15 * 60_000) < 2000);
+  assert.equal(first.windowEnds,second.windowEnds);
+  const rows = await service.export(teacher,testSid,"json");
+  assert.ok(Array.isArray(rows) && rows[0].participant_code === p.code);
+  assert.ok(!JSON.stringify(rows).includes(p.pin));
+  const {resultsPdf} = await load("results-pdf.mjs");
+  const pdf = new TextDecoder().decode(resultsPdf(rows));
+  assert.ok(pdf.startsWith("%PDF-1.4") && pdf.endsWith("%%EOF\n"));
+  assert.ok(pdf.includes("Participants: 1"));
+  assert.ok(!pdf.includes(p.pin));
+  const xref = Number(pdf.match(/startxref\n(\d+)/)[1]);
+  assert.equal(pdf.slice(xref, xref + 4), "xref");
+});
 console.log(`TOTAL ${passed} tests passed including generic retention regressions`);
 
 sqlite.close();

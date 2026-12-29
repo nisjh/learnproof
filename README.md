@@ -81,3 +81,7 @@ Start with [the teacher guide](docs/teacher_pilot_guide.md), [architecture](docs
 The current release uses the matching classroom backend. See [acceptance results](docs/acceptance_test_results.md) for verification and limitations. Synthetic verification demonstrates software behavior, not educational effectiveness.
 
 The classroom workflow supports Core/Transfer question selection and constrained numeric authoring, server-generated answer keys, teacher preview/approval, and immutable published assessment banks. Synthetic learners enroll through the same class login and use the same scoring, diagnosis, practice and reassessment as ordinary learners. See [classroom verification](docs/acceptance_test_results.md).
+
+### Priority 2 feature migration (PR #4)
+
+Apply the additive `0005_priority2_features.sql` after `0004_scale_ai.sql` in a local/staging database before a backend release. The migration preserves existing users and session records; existing sessions default to shuffle disabled. Password recovery is deliberately unavailable until secure email delivery and verified single-use tokens are implemented. No public response contains reset tokens. This branch must not be released to production until the backend migration and deployment have been approved and verified.

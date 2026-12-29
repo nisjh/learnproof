@@ -1751,6 +1751,8 @@ export default function App() {
                           >
                             <Download size={16} /> Download research CSV
                           </a>
+                          {data.priority2 === true && <><a className="button secondary" href={`/api/export?session=${sid}&format=json`}>Download JSON</a>
+                          <a className="button secondary" href={`/api/export?session=${sid}&format=pdf`}>Download summary PDF</a></>}
                           <button
                             className="text-button"
                             onClick={() => window.print()}
@@ -1963,12 +1965,53 @@ export default function App() {
                     Generate private access keys
                   </button>
                 </form>
+                {data?.priority2 === true && <details>
+                  <summary>Bulk import participants from CSV</summary>
+                  <p className="fine">
+                    CSV must have an <code>alias</code> column (3–30 letters,
+                    numbers, underscores or hyphens). Each row creates a
+                    participant with a private access key.
+                  </p>
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      const form = e.currentTarget;
+                      const csv = new FormData(form).get("csv") as string;
+                      safe(async () => {
+                        const r = await api("bulk-import-participants", {
+                          sessionId: sid,
+                          csv,
+                        });
+                        if (r.ok && r.imported) {
+                          setRoster(r.imported);
+                          setNotice(
+                            `Imported ${r.count} participant(s) from CSV.`,
+                          );
+                          form.reset();
+                        }
+                      });
+                    }}
+                  >
+                    <Field label="CSV file (alias column required)">
+                      <textarea
+                        name="csv"
+                        rows={4}
+                        placeholder="alias\nlearner01\nlearner02\nlearner03"
+                        required
+                      />
+                    </Field>
+                    <button className="button" disabled={busy}>
+                      Import from CSV
+                    </button>
+                  </form>
+                </details>}
                 {roster.length > 0 && (
                   <>
                     <table>
                       <thead>
                         <tr>
                           <th>ID</th>
+                          {roster.some((p) => p.alias) && <th>Anonymous alias</th>}
                           <th>Private access key</th>
                           <th>Group</th>
                         </tr>
@@ -1977,6 +2020,7 @@ export default function App() {
                         {roster.map((p) => (
                           <tr key={p.id}>
                             <td>{p.code}</td>
+                            {roster.some((p) => p.alias) && <td>{p.alias ?? ""}</td>}
                             <td>
                               <code>{p.pin}</code>
                             </td>
@@ -1990,9 +2034,9 @@ export default function App() {
                       onClick={() => {
                         const blob = new Blob(
                           [
-                            "participant_code,private_access_key,study_group\n" +
+                            "participant_code,anonymous_alias,private_access_key,study_group\n" +
                               roster
-                                .map((p) => `${p.code},${p.pin},${p.group}`)
+                                .map((p) => `${p.code},${p.alias ?? ""},${p.pin},${p.group}`)
                                 .join("\n"),
                           ],
                           { type: "text/csv" },
@@ -2088,6 +2132,21 @@ export default function App() {
                     : "Review not completed"}{" "}
                   · {detail.dropout ? "Marked dropout" : "Active enrollment"}
                 </p>
+                {data?.priority2 === true && data?.user.role === "teacher" && s?.workflow === "self-paced" && (
+                  <form onSubmit={(e) => {
+                    e.preventDefault();
+                    const multiplier = Number(new FormData(e.currentTarget).get("multiplier"));
+                    safe(async () => {
+                      await change("set-participant-accommodation", {participantId: detail.id, timeMultiplier: multiplier});
+                      setDetail((old) => old ? {...old, time_multiplier: multiplier} : old);
+                      setNotice("Extra time saved.");
+                    });
+                  }}>
+                    <Field label="Assessment time multiplier"><input name="multiplier" type="number" min="1" max="3" step="0.25" defaultValue={detail.time_multiplier ?? 1} required /></Field>
+                    <p className="fine">1 = standard time; 1.5 = 50% extra time for self-paced checks.</p>
+                    <button className="button secondary" disabled={busy}>Save extra time</button>
+                  </form>
+                )}
                 {detail.attempts.map((a: R) => (
                   <div className="check-row" key={a.stage}>
                     <strong>{stageName[a.stage]}</strong>

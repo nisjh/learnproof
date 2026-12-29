@@ -14,3 +14,6 @@ app/workspaces.tsx
 
 /app/pilot-workspace.tsx
 /app/pilot-student.tsx
+/app/evidence-walkthrough.tsx
+/app/guardian-dashboard.tsx
+/tests/fixtures/
