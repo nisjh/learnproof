@@ -72,12 +72,26 @@ export function PilotWorkspace({
     [variant, setVariant] = useState("core"),
     [parameters, setParameters] = useState<R[]>([]),
     [preview, setPreview] = useState<R | null>(null),
-    [reviewed, setReviewed] = useState(false);
+    [reviewed, setReviewed] = useState(false),
+    [learnerOffset, setLearnerOffset] = useState(0),
+    [insights, setInsights] = useState<R | null>(null);
   const selected =
     data.selected?.workflow === "adaptive" ? data.selected.id : undefined;
   const refresh = async () =>
-    setState(await api("pilot-state", { sessionId: selected }, false));
-  const loadPilot = useEffectEvent(() => api("pilot-state", { sessionId: selected }, false));
+    setState(
+      await api(
+        "pilot-state",
+        { sessionId: selected, learnerLimit: 100, learnerOffset },
+        false,
+      ),
+    );
+  const loadPilot = useEffectEvent(() =>
+    api(
+      "pilot-state",
+      { sessionId: selected, learnerLimit: 100, learnerOffset },
+      false,
+    ),
+  );
   useEffect(() => {
     let live = true;
     loadPilot()
@@ -95,7 +109,7 @@ export function PilotWorkspace({
     return () => {
       live = false;
     };
-  }, [view, selected]);
+  }, [view, selected, learnerOffset]);
   const run = async (f: () => Promise<unknown>) => {
     setBusy(true);
     setError("");
@@ -137,7 +151,10 @@ export function PilotWorkspace({
       <h2>Learning Materials</h2>
       <p>
         PDF only, up to 256 KiB. Stored privately for your account; files expire
-        after 90 days. No student content is sent to an AI service.
+        after 90 days. PDFs are extracted locally and never sent to an AI
+        service. Optional coaching hints, study plans and class insights use
+        curriculum text, aggregate counts or summary statuses only; learner
+        names, aliases, answers, reasoning and reflections are never sent.
       </p>
       <Field label="Upload lesson PDF">
         <input
@@ -362,6 +379,8 @@ export function PilotWorkspace({
                           true,
                         );
                         await select(r.id);
+                        setLearnerOffset(0);
+                        setInsights(null);
                         setNotice(
                           "Assessment published. Students can join your class and open it from My Learning.",
                         );
@@ -515,6 +534,35 @@ export function PilotWorkspace({
                             </Field>
                           </div>
                         ))}
+                        <button
+                          type="button"
+                          className="button secondary"
+                          disabled={busy}
+                          onClick={() =>
+                            run(async () => {
+                              const r = await api(
+                                "pilot-ai-suggest",
+                                { objective, current: parameters },
+                                false,
+                              );
+                              setParameters(r.questions);
+                              setPreview(null);
+                              setReviewed(false);
+                              setNotice(
+                                `${r.source === "ai" ? "AI-suggested" : "Offline fallback"} constants loaded${r.cached ? " (cached)" : ""}. Preview and review every question before publishing.`,
+                              );
+                            })
+                          }
+                        >
+                          AI-suggest fresh constants
+                        </button>
+                        <p className="fine">
+                          Sends only the learning objective above and the current
+                          constants. Learner names, aliases, answers, reasoning
+                          and reflections are never sent. Suggestions are
+                          validated server-side and fall back to offline
+                          generation when AI is unavailable or invalid.
+                        </p>
                       </fieldset>
                     )}
                     <button
@@ -622,7 +670,11 @@ export function PilotWorkspace({
                       "check-row " + (selected === s.id ? "selected" : "")
                     }
                     key={s.id}
-                    onClick={() => run(() => select(s.id))}
+                    onClick={() => {
+                      setLearnerOffset(0);
+                      setInsights(null);
+                      run(() => select(s.id));
+                    }}
                   >
                     <strong>{s.name}</strong>
                     <span>
@@ -675,11 +727,46 @@ export function PilotWorkspace({
                       (r: R) => r.decision.kind === "teacher_review",
                     ).length
                   }{" "}
-                  learners need teacher review. Completion is not mastery; see
-                  each reassessment criterion.
+                  learners on this page need teacher review. Completion is not
+                  mastery; see each reassessment criterion.
                 </p>
+                <p>
+                  Showing{" "}
+                  {state.evidence.learners.length
+                    ? (state.evidence.offset ?? learnerOffset) + 1
+                    : 0}
+                  –
+                  {state.evidence.learners.length
+                    ? (state.evidence.offset ?? learnerOffset) +
+                      state.evidence.learners.length
+                    : 0}{" "}
+                  of{" "}
+                  {state.evidence.totalLearners ??
+                    state.evidence.learners.length}{" "}
+                  learners (100 per page).
+                </p>
+                <div className="wizard-actions">
+                  <button
+                    type="button"
+                    className="button secondary"
+                    disabled={busy || learnerOffset <= 0}
+                    onClick={() =>
+                      setLearnerOffset(Math.max(0, learnerOffset - 100))
+                    }
+                  >
+                    Previous learners
+                  </button>
+                  <button
+                    type="button"
+                    className="button secondary"
+                    disabled={busy || !state.evidence.hasMore}
+                    onClick={() => setLearnerOffset(learnerOffset + 100)}
+                  >
+                    Next learners
+                  </button>
+                </div>
                 <div className="pilot-overview">
-                  <h3>Class evidence overview</h3>
+                  <h3>Class evidence overview (this page)</h3>
                   {Object.entries(names).map(([id, label]) => (
                     <p key={id}>
                       {label}:{" "}
@@ -750,6 +837,61 @@ export function PilotWorkspace({
                   >
                     Export response evidence
                   </button>
+                  <p className="fine">
+                    Class-room aggregates below summarize the full assessment;
+                    the counts above reflect only the learners shown on this
+                    page. Generating insights sends aggregate counts only.
+                  </p>
+                  <button
+                    type="button"
+                    className="button secondary"
+                    disabled={busy || !state.evidence.session}
+                    onClick={() =>
+                      run(async () => {
+                        setInsights(
+                          await api(
+                            "pilot-ai-insights",
+                            { sessionId: selected },
+                            false,
+                          ),
+                        );
+                      })
+                    }
+                  >
+                    {insights
+                      ? "Refresh AI class insights"
+                      : "Generate AI class insights"}
+                  </button>
+                  {insights && (
+                    <div>
+                      <h4>{insights.insights.headline}</h4>
+                      <strong>Findings</strong>
+                      <ul>
+                        {insights.insights.findings.map(
+                          (finding: string, i: number) => (
+                            <li key={i}>{finding}</li>
+                          ),
+                        )}
+                      </ul>
+                      <strong>Next steps</strong>
+                      <ul>
+                        {insights.insights.nextSteps.map(
+                          (step: string, i: number) => (
+                            <li key={i}>{step}</li>
+                          ),
+                        )}
+                      </ul>
+                      <p className="fine">{insights.insights.caveat}</p>
+                      <p className="fine">
+                        Source:{" "}
+                        {insights.source === "ai"
+                          ? "AI-assisted"
+                          : "offline fallback"}
+                        {insights.cached ? " (cached)" : ""}. No learner names,
+                        aliases, answers, reasoning or reflections are sent.
+                      </p>
+                    </div>
+                  )}
                 </div>
                 <div className="pilot-comparison">
                   {state.evidence.learners.map((learner: R) => {

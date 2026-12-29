@@ -46,7 +46,9 @@ export function CheckWizard({
   const [preview, setPreview] = useState(false),
     [ready, setReady] = useState(!authenticated),
     [importBank, setImportBank] = useState(false),
-    [banks, setBanks] = useState<R[]>([]);
+    [banks, setBanks] = useState<R[]>([]),
+    [bankName, setBankName] = useState(""),
+    [bankPublic, setBankPublic] = useState(false);
   const [savedConflict, setSavedConflict] = useState<R | null>(null);
   const rememberDraft = useEffectEvent(() => onDraftChange?.(draft));
   useEffect(() => { rememberDraft(); }, [draft]);
@@ -202,15 +204,16 @@ export function CheckWizard({
             >
               {preview ? "Show answers and editing" : "Preview student questions"}
             </button>
-            <button
+            {data.priority2 === true && <button
               type="button"
               className="button secondary"
+              disabled={!authenticated || !ready || busy}
               onClick={() => setImportBank(true)}
             >
               Import from question bank
-            </button>
+            </button>}
           </div>
-          {importBank && (
+          {importBank && data.priority2 === true && (
             <section className="card">
               <h3>Import from Question Bank</h3>
               <p className="fine">
@@ -219,12 +222,27 @@ export function CheckWizard({
               <button
                 className="button secondary"
                 onClick={async () => {
-                  const r = await api("list-question-banks", {}, false);
-                  if (r.ok && r.banks) setBanks(r.banks);
+                  try {
+                    const r = await api("list-question-banks", {}, false);
+                    if (r.ok && r.banks) setBanks(r.banks);
+                  } catch (e) { setError((e as Error).message); }
                 }}
               >
                 Load question banks
               </button>
+              <details>
+                <summary>Save current questions to a bank</summary>
+                <Field label="Bank name"><input value={bankName} maxLength={100} onChange={e => setBankName(e.target.value)} /></Field>
+                <label className="check"><input type="checkbox" checked={bankPublic} onChange={e => setBankPublic(e.target.checked)} /> Share with other teachers (questions and answer keys; no student details)</label>
+                <button type="button" className="button secondary" disabled={busy || !bankName.trim() || !questions.length} onClick={async () => {
+                  try {
+                    await api("save-question-bank", {name: bankName, visibility: bankPublic ? "public" : "private", questions}, false);
+                    setBankName(""); setBankPublic(false);
+                    const r = await api("list-question-banks", {}, false);
+                    if (r.ok && r.banks) setBanks(r.banks);
+                  } catch (e) { setError((e as Error).message); }
+                }}>Save bank</button>
+              </details>
               {banks.length > 0 && (
                 <div className="bank-list">
                   {banks.map((b: R) => (
@@ -236,6 +254,7 @@ export function CheckWizard({
                       <button
                         className="button secondary small"
                         onClick={async () => {
+                          try {
                           const r = await api(
                             "import-question-bank",
                             { bankId: b.id },
@@ -248,12 +267,12 @@ export function CheckWizard({
                                   const parsed = JSON.parse(q);
                                   return {
                                     ...parsed,
-                                    id: `bank-${b.id}-${i}`,
-                                    stage: stages[0],
+                                    id: `bank-${crypto.randomUUID()}-${i}`,
+                                    stage: stages.includes(parsed.stage) ? parsed.stage : stages[0],
                                   };
                                 } catch {
                                   return {
-                                    id: `bank-${b.id}-${i}`,
+                                    id: `bank-${crypto.randomUUID()}-${i}`,
                                     stage: stages[0],
                                     prompt: q,
                                     kind: "number",
@@ -273,9 +292,11 @@ export function CheckWizard({
                             setDraft((d: R) => ({
                               ...d,
                               questions: [...d.questions, ...newQuestions],
+                              reviewed: false,
                             }));
                             setImportBank(false);
                           }
+                          } catch (e) { setError((e as Error).message); }
                         }}
                       >
                         Import
@@ -513,7 +534,7 @@ export function CheckWizard({
                 onChange={(e) => update({ resources: e.target.value })}
               />
             </Field>
-            <label className="check">
+            {data.priority2 === true && <label className="check">
               <input
                 type="checkbox"
                 checked={draft.shuffle === true}
@@ -522,7 +543,7 @@ export function CheckWizard({
                 }
               />
               Shuffle question order for each student (randomized forms)
-            </label>
+            </label>}
             <p className="fine">
               Confidence ratings stay enabled for calibration. Targeted practice
               uses concepts missed in verification.

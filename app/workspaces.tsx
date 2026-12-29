@@ -637,6 +637,10 @@ export function StudentWorkspace({
     ["baseline", "immediate", "delayed"].includes(next) &&
     s.workflow !== "self-paced" &&
     (s.stage !== next || s.windowEnds < clock);
+  const unsubmitted = !waiting && !waitingReview && !windowClosed &&
+    ["baseline", "immediate", "delayed"].includes(next)
+    ? as.find((a: R) => a.stage === next && a.submitted === false)
+    : undefined;
   const latest = reports.filter((r: R) => !r.withheld).at(-1);
   const rows = latest?.rows ?? [];
   const concepts = Array.from(
@@ -669,24 +673,18 @@ export function StudentWorkspace({
         <>
           {s && (
             <>
-              {as.some((a: R) => a.submitted == null) && (
+              {unsubmitted && (
                 <section className="card alert warning">
                   <div className="eyebrow">RESUME YOUR CHECK</div>
                   <h2>You have an unfinished assessment</h2>
                   <p>
                     You started a check but haven&rsquo;t submitted it yet. Your
-                    answers are saved as a draft. Continue where you left off.
+                    saved draft answers will be restored when available.
                   </p>
                   <button
                     className="button"
-                    onClick={() =>
-                      run(async () => {
-                        const unsubmitted = as.find(
-                          (a: R) => a.submitted == null,
-                        );
-                        if (unsubmitted) await start(unsubmitted.stage);
-                      })
-                    }
+                    disabled={busy}
+                    onClick={() => run(() => start(unsubmitted.stage))}
                   >
                     Resume Check
                   </button>

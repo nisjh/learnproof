@@ -207,6 +207,73 @@ export function ParticipantTable({
     </div>
   );
 }
+const team = [
+  {
+    name: "Jiwoo Hwang",
+    role: "Founder & Product Lead",
+    focus: "Strategy, product direction, partnerships, teacher pilots and competitions.",
+    initials: "JH",
+    lead: true,
+  },
+  {
+    name: "Abhinav Kumar",
+    role: "Software Engineer",
+    focus: "Backend, database, architecture and core app features.",
+    initials: "AK",
+  },
+  {
+    name: "Shubhra Shukla",
+    role: "Software Engineer",
+    focus: "Full-stack feature development and testing.",
+    initials: "SS",
+  },
+  {
+    name: "Ryan Kuria",
+    role: "AI & Learning Systems Engineer",
+    focus: "AI tutoring, adaptive learning and assessment development.",
+    initials: "RK",
+  },
+  {
+    name: "Dhruv Reddy Challa",
+    role: "Software Engineer",
+    focus: "Prototype development, assessment workflows and testing.",
+    initials: "DC",
+  },
+];
+
+export function TeamSection() {
+  return (
+    <section className="team-section wrap" aria-labelledby="team-heading">
+      <div className="team-heading">
+        <div className="eyebrow">THE TEAM</div>
+        <h2 id="team-heading">Meet the people building LearnProof.</h2>
+        <p>
+          A small team working across product, engineering and learning systems
+          to make understanding visible in the classroom.
+        </p>
+      </div>
+      <div className="team-grid">
+        {team.map((member) => (
+          <article
+            className={`team-card${member.lead ? " lead" : ""}`}
+            key={member.name}
+          >
+            <div className="team-avatar" aria-hidden="true">
+              {member.initials}
+            </div>
+            <div className="team-card-body">
+              <div className="team-card-head">
+                <h3>{member.name}</h3>
+                <span className="team-role">{member.role}</span>
+              </div>
+              <p>{member.focus}</p>
+            </div>
+          </article>
+        ))}
+      </div>
+    </section>
+  );
+}
 export function Landing({ go, children }: { go: (v: string) => void; children: React.ReactNode }) {
   return <>
     <aside aria-label="AIWISE organization and community">
@@ -228,6 +295,7 @@ export function Landing({ go, children }: { go: (v: string) => void; children: R
       <p>Start with what you teach. Write your questions, map evidence to the ideas students may need to revisit, and schedule a later check.</p>
       {children}
     </main>
+    <TeamSection />
     <footer className="wrap footer"><Logo /><a href="https://aiwise-network.vercel.app/">An AIWISE tool · Explore the community</a><a href="/pilot-guide.html">Privacy &amp; pilot readiness</a></footer>
   </>;
 }

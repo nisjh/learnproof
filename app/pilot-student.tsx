@@ -9,11 +9,24 @@ export function PilotStudent({
   api,
 }: {
   pilot: R;
-  api: (action: string, fields?: R) => Promise<R>;
+  api: (action: string, fields?: R, refresh?: boolean) => Promise<R>;
 }) {
   const [busy, setBusy] = useState(false),
     [error, setError] = useState(""),
+    [plan, setPlan] = useState<R | null>(null),
     [notice, setNotice] = useState("");
+  const loadPlan = async () => {
+    setBusy(true);
+    setError("");
+    try {
+      const r = await api("pilot-ai-plan", {}, false);
+      setPlan({ ...r, decisionId: pilot.decisionId });
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
   const run = async (action: string, fields: R) => {
     setBusy(true);
     setError("");
@@ -114,6 +127,13 @@ export function PilotStudent({
                 Hint {i + 1}: {h}
               </p>
             ))}
+            {(pilot.aiHints ?? []).map((h: R, i: number) => (
+              <p className="alert" key={h.id ?? i}>
+                Coaching hint {i + 1} (
+                {h.source === "ai" ? "AI-assisted" : "offline fallback"}):{" "}
+                {h.text}
+              </p>
+            ))}
             <div className="wizard-actions">
               <button className="button" disabled={busy}>
                 Check my answer
@@ -131,14 +151,66 @@ export function PilotStudent({
                     Show next hint
                   </button>
                 )}
+              {q.phase === "practice" &&
+                (pilot.aiHints?.length ?? 0) <
+                  (pilot.aiHintLimit ?? 0) && (
+                  <button
+                    type="button"
+                    className="button secondary"
+                    disabled={busy}
+                    onClick={() =>
+                      run("pilot-ai-hint", { decisionId: pilot.decisionId })
+                    }
+                  >
+                    Get a coaching hint
+                  </button>
+                )}
             </div>
           </form>
         ) : (
-          <p>
-            {pilot.decision.kind === "complete"
-              ? "You met the criteria on these reassessment questions."
-              : "Ask your teacher to review the evidence with you."}
-          </p>
+          <>
+            <p>
+              {pilot.decision.kind === "complete"
+                ? "You met the criteria on these reassessment questions."
+                : "Ask your teacher to review the evidence with you."}
+            </p>
+            {pilot.attempts.length > 0 && (
+              <div>
+                <button
+                  type="button"
+                  className="button secondary"
+                  disabled={busy}
+                  onClick={() => void loadPlan()}
+                >
+                  {plan?.decisionId === pilot.decisionId
+                    ? "Refresh study plan"
+                    : "Get my study plan"}
+                </button>
+                {plan && plan.decisionId === pilot.decisionId && (
+                  <div>
+                    <h3>Your study plan</h3>
+                    <p>{plan.plan.summary}</p>
+                    <ol>
+                      {(plan.plan.steps ?? []).map(
+                        (step: string, i: number) => (
+                          <li key={i}>{step}</li>
+                        ),
+                      )}
+                    </ol>
+                    <p className="fine">{plan.plan.caveat}</p>
+                    <p className="fine">
+                      Source:{" "}
+                      {plan.source === "ai"
+                        ? "AI-assisted"
+                        : "offline fallback"}
+                      {plan.cached ? " (cached)" : ""}. Only your recorded
+                      responses and assignment objective are used.
+                    </p>
+                  </div>
+                )}
+              </div>
+            )}
+          </>
         )}
       </section>
       <section className="card">
